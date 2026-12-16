@@ -85,7 +85,37 @@ async function makeEncoded() {
   });
 }
 
-test('Sierpiński carrier decodes the untouched source image', async () => {
+test('keeps the multi-scale watermark visually subtle', async () => {
+  const original = makeTestImage();
+  const encoded = await embedImageWatermark({
+    pixels: original,
+    width: SOURCE_WIDTH,
+    height: SOURCE_HEIGHT,
+    message: MESSAGE,
+    key: KEY
+  });
+
+  let maxChannelDelta = 0;
+  let squaredError = 0;
+  let samples = 0;
+  for (let i = 0; i < original.length; i++) {
+    if ((i & 3) === 3) continue;
+    const delta = encoded.pixels[i] - original[i];
+    maxChannelDelta = Math.max(maxChannelDelta, Math.abs(delta));
+    squaredError += delta * delta;
+    samples++;
+  }
+
+  const mse = squaredError / samples;
+  const psnr = 10 * Math.log10((255 * 255) / Math.max(mse, 1e-12));
+  assert.ok(maxChannelDelta <= 4, 'maximum channel change was ' + maxChannelDelta);
+  assert.ok(psnr >= 47, 'PSNR was ' + psnr.toFixed(2) + ' dB');
+  assert.deepEqual(encoded.layers.map(layer => layer.scale), ['1x1', '2x2', '4x4']);
+  assert.ok(encoded.layers[0].strength > encoded.layers[1].strength);
+  assert.ok(encoded.layers[1].strength > encoded.layers[2].strength);
+});
+
+test('multi-scale carrier decodes the untouched source image', async () => {
   const encoded = await makeEncoded();
   const result = await detectImageWatermark({
     pixels: encoded.pixels,
