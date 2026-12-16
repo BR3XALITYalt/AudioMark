@@ -1,12 +1,12 @@
 const CHIPS_PER_BIT = 512;
-const CHIP_RATE = 14700;
+const CHIP_RATE = 11025;
 const BLOCK_SECONDS = CHIPS_PER_BIT / CHIP_RATE;
 const MAX_MESSAGE_BYTES = 32;
 const QUIET_FLOOR = 0.0008;
 const MAX_ADDITION_RMS = 0.004;
 
-const SYNC = [0xA7, 0xD3, 0xC9, 0x5B];
-const VERSION = 1;
+const SYNC = [0xA7, 0xD3];
+const VERSION = 2;
 
 function mix32(value) {
   value = Math.imul(value ^ (value >>> 16), 0x21f0aaad);
@@ -205,11 +205,11 @@ function createPacket(message) {
   body.set(payload, 2);
 
   const checksum = crc16(body);
-  const packet = new Uint8Array(8 + message.length);
+  const packet = new Uint8Array(6 + message.length);
   packet.set(SYNC, 0);
-  packet.set(body, 4);
-  packet[6 + message.length] = (checksum >>> 8) & 0xff;
-  packet[7 + message.length] = checksum & 0xff;
+  packet.set(body, 2);
+  packet[4 + message.length] = (checksum >>> 8) & 0xff;
+  packet[5 + message.length] = checksum & 0xff;
 
   const bits = new Uint8Array(packet.length * 8);
   for (let byteIndex = 0; byteIndex < packet.length; byteIndex++) {
@@ -381,7 +381,7 @@ export async function detectWatermark({
   // Try each supported message length, longest first. The length is stored
   // in the packet header and determines where each packet copy repeats.
   for (let messageLength = MAX_MESSAGE_BYTES; messageLength >= 1; messageLength--) {
-    const packetBytes = 8 + messageLength;
+    const packetBytes = 6 + messageLength;
     const packetBits = packetBytes * 8;
     const repeats = Math.floor(availableBlocks / packetBits);
 
@@ -450,13 +450,13 @@ export async function detectWatermark({
         break;
       }
     }
-    if (!syncMatches || packet[4] !== VERSION || packet[5] !== messageLength) {
+    if (!syncMatches || packet[2] !== VERSION || packet[3] !== messageLength) {
       continue;
     }
 
-    const body = packet.slice(4, 6 + messageLength);
-    const storedCrc = (packet[6 + messageLength] << 8) |
-      packet[7 + messageLength];
+    const body = packet.slice(2, 4 + messageLength);
+    const storedCrc = (packet[4 + messageLength] << 8) |
+      packet[5 + messageLength];
 
     if (crc16(body) !== storedCrc) continue;
 
@@ -464,7 +464,7 @@ export async function detectWatermark({
     let validAscii = true;
 
     for (let i = 0; i < messageLength; i++) {
-      const code = packet[6 + i];
+      const code = packet[4 + i];
       if (code < 0x20 || code > 0x7e) {
         validAscii = false;
         break;
