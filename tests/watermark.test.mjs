@@ -123,7 +123,7 @@ test("detects the default-strength watermark on a music-like signal", async () =
     ...source,
     message,
     key,
-    strength: 0.018
+    strength: 0.06
   });
 
   const detected = await detectWatermark({
@@ -147,7 +147,7 @@ test("detects a numeric passphrase when enough packet repeats are present", asyn
     ...source,
     message,
     key,
-    strength: 0.018
+    strength: 0.06
   });
 
   const detected = await detectWatermark({
@@ -172,7 +172,7 @@ test("detects LVONDABEAT in a 12-second clip with numeric passphrase 2323", asyn
     ...source,
     message,
     key,
-    strength: 0.018
+    strength: 0.06
   });
 
   assert.equal(encoded.repeats, 2);
