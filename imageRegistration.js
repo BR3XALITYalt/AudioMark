@@ -375,6 +375,36 @@ function fitAffine(points) {
   return { a: x[0], b: x[1], tx: x[2], c: y[0], d: y[1], ty: y[2] };
 }
 
+function fitAffineLeastSquares(points) {
+  if (points.length < 3) return null;
+
+  const normal = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, points.length]
+  ];
+  const rhsX = [0, 0, 0];
+  const rhsY = [0, 0, 0];
+
+  for (const point of points) {
+    const u = GRID_X[point.id % 3];
+    const v = GRID_Y[Math.floor(point.id / 3)];
+    const basis = [u, v, 1];
+    for (let row = 0; row < 3; row++) {
+      rhsX[row] += basis[row] * point.x;
+      rhsY[row] += basis[row] * point.y;
+      for (let column = 0; column < 3; column++) {
+        normal[row][column] += basis[row] * basis[column];
+      }
+    }
+  }
+
+  const x = solve3(normal, rhsX);
+  const y = solve3(normal, rhsY);
+  if (!x || !y) return null;
+  return { a: x[0], b: x[1], tx: x[2], c: y[0], d: y[1], ty: y[2] };
+}
+
 function predict(transform, markerId) {
   const u = GRID_X[markerId % 3];
   const v = GRID_Y[Math.floor(markerId / 3)];
@@ -475,7 +505,12 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
 
               if (inliers.length < 4) continue;
               radiusError /= inliers.length;
-              const refined = transform;
+              const refined = fitAffineLeastSquares(inliers) || transform;
+              const refinedNormX = Math.hypot(refined.a, refined.c);
+              const refinedNormY = Math.hypot(refined.b, refined.d);
+              const refinedScaleX = refinedNormX / inferredWidth;
+              const refinedScaleY = refinedNormY / inferredHeight;
+              const refinedScale = (refinedScaleX + refinedScaleY) / 2;
 
               let residual = 0;
               for (const point of inliers) {
@@ -489,6 +524,7 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
                 Math.abs(Math.log(aspect / inputAspect)),
                 Math.abs(Math.log(aspect * inputAspect))
               );
+              const refinedDeterminant = refined.a * refined.d - refined.b * refined.c;
               const rank = inliers.length * 10 + quality -
                 residual * 2 - radiusError * 8 - aspectMismatch * 25;
 
@@ -497,9 +533,9 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
                   ...refined,
                   width: inferredWidth,
                   height: inferredHeight,
-                  scale,
+                  scale: refinedScale,
                   rotationDegrees: Math.atan2(refined.c, refined.a) * 180 / Math.PI,
-                  mirrored: determinant < 0,
+                  mirrored: refinedDeterminant < 0,
                   markersUsed: inliers.length,
                   residual,
                   rank
