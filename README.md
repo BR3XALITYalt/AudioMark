@@ -49,7 +49,7 @@ The packet is repeated in fixed-duration blocks. The first prototype expects the
 - Experimental; not yet benchmarked against OGG/MP3 transcoding.
 - A masking proxy is used instead of a full psychoacoustic model.
 - The current detector expects the file to start at the original beginning. Offset/crop synchronization is future work.
-- Short audio may not contain a complete packet. The current packet duration is about 14.9 seconds.
+- Short audio may not contain a complete packet. The current packet duration is about 7.43 seconds.
 - Acoustic speaker-to-microphone recovery is not implemented or claimed.
 - The watermark strength is a quality/robustness trade-off. Listen to the output and test the exact distribution pipeline before relying on it.
 
