@@ -223,7 +223,7 @@ function scoreMarkerAt(luma, width, centerX, centerY, rings, code) {
   return { score, correlation };
 }
 
-function addTopCandidate(list, candidate, limit = 64) {
+function addTopCandidate(list, candidate, limit = 256) {
   const quality = candidate.score * candidate.correlation;
 
   // Keep spatially separated peaks. A global top-N list tends to fill with
@@ -321,7 +321,7 @@ function scanMarkerCandidates(luma, width, height, codes) {
   }
 
   return candidates.map((list, markerId) => {
-    const coarse = pruneCandidates(list, 48);
+    const coarse = pruneCandidates(list, 64);
     const refined = [];
 
     for (const candidate of coarse) {
@@ -342,7 +342,7 @@ function scanMarkerCandidates(luma, width, height, codes) {
       }
     }
 
-    return pruneCandidates(refined, 32);
+    return pruneCandidates(refined, 40);
   });
 }
 
