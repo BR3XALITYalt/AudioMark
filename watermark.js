@@ -1,8 +1,7 @@
-const CHIPS_PER_BIT = 256;
+const CHIPS_PER_BIT = 512;
 const CHIP_RATE = 11025;
 const BLOCK_SECONDS = CHIPS_PER_BIT / CHIP_RATE;
 const MAX_MESSAGE_BYTES = 32;
-const PACKET_BITS = 40 * 8;
 const QUIET_FLOOR = 0.0008;
 const MAX_ADDITION_RMS = 0.004;
 
@@ -190,7 +189,7 @@ function createPacket(message) {
     throw new Error("The message must be 32 ASCII characters or fewer.");
   }
 
-  const payload = new Uint8Array(MAX_MESSAGE_BYTES);
+  const payload = new Uint8Array(message.length);
 
   for (let i = 0; i < message.length; i++) {
     const code = message.charCodeAt(i);
@@ -200,19 +199,19 @@ function createPacket(message) {
     payload[i] = code;
   }
 
-  const body = new Uint8Array(2 + MAX_MESSAGE_BYTES);
+  const body = new Uint8Array(2 + message.length);
   body[0] = VERSION;
   body[1] = message.length;
   body.set(payload, 2);
 
   const checksum = crc16(body);
-  const packet = new Uint8Array(40);
+  const packet = new Uint8Array(8 + message.length);
   packet.set(SYNC, 0);
   packet.set(body, 4);
-  packet[38] = (checksum >>> 8) & 0xff;
-  packet[39] = checksum & 0xff;
+  packet[6 + message.length] = (checksum >>> 8) & 0xff;
+  packet[7 + message.length] = checksum & 0xff;
 
-  const bits = new Uint8Array(PACKET_BITS);
+  const bits = new Uint8Array(packet.length * 8);
   for (let byteIndex = 0; byteIndex < packet.length; byteIndex++) {
     for (let bit = 0; bit < 8; bit++) {
       bits[byteIndex * 8 + bit] = (packet[byteIndex] >>> (7 - bit)) & 1;
@@ -241,8 +240,8 @@ function makeMonoBlock(channels, start, length) {
   return mono;
 }
 
-function getRepeatCount(frameCount, sampleRate) {
-  return Math.floor(frameCount / (sampleRate * BLOCK_SECONDS * PACKET_BITS));
+function getRepeatCount(frameCount, sampleRate, packetBits) {
+  return Math.floor(frameCount / (sampleRate * BLOCK_SECONDS * packetBits));
 }
 
 function getCarrier(cache, seedWords, bitPosition, length, sampleRate, detector) {
@@ -276,16 +275,17 @@ export async function embedWatermark({
   }
 
   const bits = createPacket(message);
+  const packetBits = bits.length;
   const frameCount = channels[0].length;
-  const repeats = getRepeatCount(frameCount, sampleRate);
+  const repeats = getRepeatCount(frameCount, sampleRate, packetBits);
 
   if (repeats < 1) {
-    throw new Error("This track is too short. The first complete watermark packet needs about 14.9 seconds.");
+    throw new Error("This track is too short for this message. It needs about " + (packetBits * BLOCK_SECONDS).toFixed(1) + " seconds of audio.");
   }
 
   const seedWords = await deriveKeyWords(key);
   const output = channels.map(channel => new Float32Array(channel));
-  const totalBlocks = repeats * PACKET_BITS;
+  const totalBlocks = repeats * packetBits;
   const carrierCache = new Map();
 
   let peak = 0;
@@ -309,7 +309,7 @@ export async function embedWatermark({
     const bandRms = Math.sqrt(energy / Math.max(1, band.length));
 
     if (bandRms >= QUIET_FLOOR) {
-      const bitPosition = block % PACKET_BITS;
+      const bitPosition = block % packetBits;
       const carrier = getCarrier(
         carrierCache, seedWords, bitPosition, length, sampleRate, false
       );
@@ -374,133 +374,118 @@ export async function detectWatermark({
   }
 
   const frameCount = channels[0].length;
-  const repeats = getRepeatCount(frameCount, sampleRate);
-
-  if (repeats < 1) {
-    throw new Error("The selected file is too short to contain a complete AudioMark packet.");
-  }
-
+  const availableBlocks = Math.floor(frameCount / (sampleRate * BLOCK_SECONDS));
   const seedWords = await deriveKeyWords(key);
   const carrierCache = new Map();
-  const sums = new Float64Array(PACKET_BITS);
-  const counts = new Uint32Array(PACKET_BITS);
-  const totalBlocks = repeats * PACKET_BITS;
 
-  for (let block = 0; block < totalBlocks; block++) {
-    const { start, length } = blockBounds(block, sampleRate);
-    const mono = makeMonoBlock(channels, start, length);
-    const band = filterBand(mono, sampleRate);
+  // Try each supported message length, longest first. The length is stored
+  // in the packet header, but it also determines where each packet repeats.
+  for (let messageLength = MAX_MESSAGE_BYTES; messageLength >= 1; messageLength--) {
+    const packetBytes = 8 + messageLength;
+    const packetBits = packetBytes * 8;
+    const repeats = Math.floor(availableBlocks / packetBits);
 
-    let signalEnergy = 0;
-    for (let i = 0; i < band.length; i++) signalEnergy += band[i] * band[i];
+    if (repeats < 1) continue;
 
-    const bitPosition = block % PACKET_BITS;
-    if (signalEnergy > QUIET_FLOOR * QUIET_FLOOR * length) {
-      const reference = getCarrier(
-        carrierCache, seedWords, bitPosition, length, sampleRate, true
-      );
+    const totalBlocks = repeats * packetBits;
+    const sums = new Float64Array(packetBits);
+    const counts = new Uint32Array(packetBits);
 
-      let dot = 0;
-      let referenceEnergy = 0;
+    for (let block = 0; block < totalBlocks; block++) {
+      const { start, length } = blockBounds(block, sampleRate);
+      const mono = makeMonoBlock(channels, start, length);
+      const band = filterBand(mono, sampleRate);
 
-      for (let i = 0; i < length; i++) {
-        dot += band[i] * reference[i];
-        referenceEnergy += reference[i] * reference[i];
+      let signalEnergy = 0;
+      for (let i = 0; i < band.length; i++) {
+        signalEnergy += band[i] * band[i];
       }
 
-      const score = dot / Math.sqrt(
-        Math.max(1e-20, signalEnergy * referenceEnergy)
-      );
+      const bitPosition = block % packetBits;
+      if (signalEnergy > QUIET_FLOOR * QUIET_FLOOR * length) {
+        const reference = getCarrier(
+          carrierCache, seedWords, bitPosition, length, sampleRate, true
+        );
 
-      sums[bitPosition] += score;
-      counts[bitPosition]++;
+        let dot = 0;
+        let referenceEnergy = 0;
+
+        for (let i = 0; i < length; i++) {
+          dot += band[i] * reference[i];
+          referenceEnergy += reference[i] * reference[i];
+        }
+
+        const score = dot / Math.sqrt(
+          Math.max(1e-20, signalEnergy * referenceEnergy)
+        );
+
+        sums[bitPosition] += score;
+        counts[bitPosition]++;
+      }
+
+      if (block % 32 === 0 || block === totalBlocks - 1) {
+        const localProgress = (block + 1) / totalBlocks;
+        const candidateProgress =
+          (MAX_MESSAGE_BYTES - messageLength + localProgress) / MAX_MESSAGE_BYTES;
+        onProgress(candidateProgress);
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
     }
 
-    if (block % 16 === 0 || block === totalBlocks - 1) {
-      onProgress((block + 1) / totalBlocks);
-      await new Promise(resolve => setTimeout(resolve, 0));
+    const packet = new Uint8Array(packetBytes);
+    for (let byteIndex = 0; byteIndex < packet.length; byteIndex++) {
+      let value = 0;
+      for (let bit = 0; bit < 8; bit++) {
+        const bitIndex = byteIndex * 8 + bit;
+        const score = counts[bitIndex] ? sums[bitIndex] / counts[bitIndex] : 0;
+        value = (value << 1) | (score > 0 ? 1 : 0);
+      }
+      packet[byteIndex] = value;
     }
-  }
 
-  const scores = new Float64Array(PACKET_BITS);
-  const decodedBits = new Uint8Array(PACKET_BITS);
-
-  for (let i = 0; i < PACKET_BITS; i++) {
-    scores[i] = counts[i] ? sums[i] / counts[i] : 0;
-    decodedBits[i] = scores[i] > 0 ? 1 : 0;
-  }
-
-  const packet = new Uint8Array(40);
-  for (let byteIndex = 0; byteIndex < packet.length; byteIndex++) {
-    let value = 0;
-    for (let bit = 0; bit < 8; bit++) {
-      value = (value << 1) | decodedBits[byteIndex * 8 + bit];
+    let syncMatches = true;
+    for (let i = 0; i < SYNC.length; i++) {
+      if (packet[i] !== SYNC[i]) {
+        syncMatches = false;
+        break;
+      }
     }
-    packet[byteIndex] = value;
-  }
-
-  for (let i = 0; i < SYNC.length; i++) {
-    if (packet[i] !== SYNC[i]) {
-      return {
-        detected: false,
-        reason: "No matching watermark signature was found.",
-        repeats
-      };
+    if (!syncMatches || packet[4] !== VERSION || packet[5] !== messageLength) {
+      continue;
     }
-  }
 
-  if (packet[4] !== VERSION) {
+    const body = packet.slice(4, 6 + messageLength);
+    const storedCrc = (packet[6 + messageLength] << 8) |
+      packet[7 + messageLength];
+
+    if (crc16(body) !== storedCrc) continue;
+
+    let message = "";
+    let validAscii = true;
+
+    for (let i = 0; i < messageLength; i++) {
+      const code = packet[6 + i];
+      if (code < 0x20 || code > 0x7e) {
+        validAscii = false;
+        break;
+      }
+      message += String.fromCharCode(code);
+    }
+
+    if (!validAscii) continue;
+
+    onProgress(1);
     return {
-      detected: false,
-      reason: "A signature-like pattern was found, but its version is unsupported.",
-      repeats
+      detected: true,
+      message,
+      repeats,
+      blocksUsed: counts.reduce((sum, count) => sum + count, 0)
     };
   }
-
-  const length = packet[5];
-  if (length < 1 || length > MAX_MESSAGE_BYTES) {
-    return {
-      detected: false,
-      reason: "The detected packet has an invalid message length.",
-      repeats
-    };
-  }
-
-  const body = packet.slice(4, 38);
-  const storedCrc = (packet[38] << 8) | packet[39];
-  if (crc16(body) !== storedCrc) {
-    return {
-      detected: false,
-      reason: "A possible watermark was found, but its integrity check failed.",
-      repeats
-    };
-  }
-
-  let message = "";
-  for (let i = 0; i < length; i++) {
-    const code = packet[6 + i];
-    if (code < 0x20 || code > 0x7e) {
-      return {
-        detected: false,
-        reason: "The packet passed its header check but contains invalid ASCII.",
-        repeats
-      };
-    }
-    message += String.fromCharCode(code);
-  }
-
-  const syncScore = scores.slice(0, 32).reduce((sum, score, index) => {
-    const expected = (SYNC[Math.floor(index / 8)] >>> (7 - (index % 8))) & 1;
-    return sum + (expected ? score : -score);
-  }, 0) / 32;
 
   onProgress(1);
-
   return {
-    detected: true,
-    message,
-    repeats,
-    syncScore,
-    blocksUsed: counts.reduce((sum, count) => sum + count, 0)
+    detected: false,
+    reason: "No watermark found. Check that you selected the exported .audiomark.wav file and entered the same passphrase used during encoding."
   };
 }
