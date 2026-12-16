@@ -134,3 +134,28 @@ test("detects the default-strength watermark on a music-like signal", async () =
   assert.equal(detected.detected, true, detected.reason);
   assert.equal(detected.message, message);
 });
+
+
+test("detects a short recording with the passphrase 2323", async () => {
+  const message = "Property Of blablabla";
+  const packetBits = (8 + message.length) * 8;
+  const source = makeFixture(BLOCK_SECONDS * packetBits * 3.2);
+  const key = "2323";
+
+  const encoded = await embedWatermark({
+    ...source,
+    message,
+    key,
+    strength: 0.018
+  });
+
+  const detected = await detectWatermark({
+    channels: encoded.channels,
+    sampleRate: encoded.sampleRate,
+    key
+  });
+
+  assert.equal(detected.detected, true, detected.reason);
+  assert.equal(detected.message, message);
+  assert.ok(detected.repeats >= 3);
+});
