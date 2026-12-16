@@ -313,11 +313,7 @@ function makeBitReaders(scoreSets) {
     },
     {
       name: "2x2+4x4",
-      read: (index) => {
-        const middle = block2[index] >= 0;
-        const coarse = block4[index] >= 0;
-        return middle === coarse ? middle : middle;
-      }
+      read: (index) => block2[index] + block4[index] >= 0
     },
     {
       name: "2x2",
