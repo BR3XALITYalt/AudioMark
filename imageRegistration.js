@@ -96,6 +96,30 @@ function ditheredStep(delta, x, y) {
   return Math.sign(delta) * (whole + extra);
 }
 
+export function createImageSyncMask(gridWidth, gridHeight) {
+  const mask = new Uint8Array(gridWidth * gridHeight);
+  const radius = Math.max(8, Math.round(Math.min(gridWidth, gridHeight) * MARKER_RADIUS_RATIO));
+
+  for (let row = 0; row < MARKER_ROWS; row++) {
+    for (let column = 0; column < MARKER_COLUMNS; column++) {
+      const centerX = Math.round(GRID_X[column] * (gridWidth - 1));
+      const centerY = Math.round(GRID_Y[row] * (gridHeight - 1));
+
+      for (let y = Math.max(0, centerY - radius); y <= Math.min(gridHeight - 1, centerY + radius); y++) {
+        for (let x = Math.max(0, centerX - radius); x <= Math.min(gridWidth - 1, centerX + radius); x++) {
+          const dx = x - centerX;
+          const dy = y - centerY;
+          if (dx * dx + dy * dy < radius * radius) {
+            mask[y * gridWidth + x] = 1;
+          }
+        }
+      }
+    }
+  }
+
+  return mask;
+}
+
 export async function embedImageSyncMarkers({
   pixels, originalPixels = pixels, width, height, gridWidth, gridHeight, key
 }) {
