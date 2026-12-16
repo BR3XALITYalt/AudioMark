@@ -159,6 +159,81 @@ test('survives BitChat display upscaling and a full chat screenshot', async () =
   assert.ok(result.screenshotCrop);
 });
 
+test('recovers after a 90-degree rotation', async () => {
+  const encoded = await makeEncoded();
+  const rotated = runPython(`
+import sys
+from PIL import Image
+w, h = map(int, sys.argv[1:3])
+raw = sys.stdin.buffer.read()
+im = Image.frombytes('RGBA', (w, h), raw)
+im = im.transpose(Image.Transpose.ROTATE_90)
+sys.stdout.buffer.write(im.tobytes())
+`, encoded.pixels, SOURCE_WIDTH, SOURCE_HEIGHT);
+
+  const result = await detectImageWatermark({
+    pixels: rotated,
+    width: SOURCE_HEIGHT,
+    height: SOURCE_WIDTH,
+    key: KEY,
+    searchScreenshot: true
+  });
+  assert.equal(result.detected, true, result.reason);
+  assert.equal(result.message, MESSAGE);
+  assert.ok(result.registration);
+  assert.ok(Math.abs(Math.abs(result.registration.rotationDegrees) - 90) < 8);
+});
+
+test('recovers after horizontal mirroring', async () => {
+  const encoded = await makeEncoded();
+  const mirrored = runPython(`
+import sys
+from PIL import Image
+w, h = map(int, sys.argv[1:3])
+raw = sys.stdin.buffer.read()
+im = Image.frombytes('RGBA', (w, h), raw)
+im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+sys.stdout.buffer.write(im.tobytes())
+`, encoded.pixels, SOURCE_WIDTH, SOURCE_HEIGHT);
+
+  const result = await detectImageWatermark({
+    pixels: mirrored,
+    width: SOURCE_WIDTH,
+    height: SOURCE_HEIGHT,
+    key: KEY,
+    searchScreenshot: true
+  });
+  assert.equal(result.detected, true, result.reason);
+  assert.equal(result.message, MESSAGE);
+  assert.equal(result.registration?.mirrored, true);
+});
+
+test('recovers after uniform scaling and horizontal offset', async () => {
+  const encoded = await makeEncoded();
+  const scaled = runPython(`
+import sys
+from PIL import Image
+w, h = map(int, sys.argv[1:3])
+raw = sys.stdin.buffer.read()
+im = Image.frombytes('RGBA', (w, h), raw).convert('RGB')
+target = im.resize((600, 1368), Image.Resampling.BILINEAR)
+canvas = Image.new('RGB', (674, 1536), (24, 24, 24))
+canvas.paste(target, (38, 84))
+sys.stdout.buffer.write(canvas.convert('RGBA').tobytes())
+`, encoded.pixels, SOURCE_WIDTH, SOURCE_HEIGHT);
+
+  const result = await detectImageWatermark({
+    pixels: scaled,
+    width: 674,
+    height: 1536,
+    key: KEY,
+    searchScreenshot: true
+  });
+  assert.equal(result.detected, true, result.reason);
+  assert.equal(result.message, MESSAGE);
+  assert.ok(result.registration);
+});
+
 test('rejects an incorrect passphrase', async () => {
   const encoded = await makeEncoded();
   const result = await detectImageWatermark({
