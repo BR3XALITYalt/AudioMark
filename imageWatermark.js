@@ -160,8 +160,11 @@ async function createLayerPlans(key, gridWidth, gridHeight, reserveSyncMarkers =
       [order[i], order[j]] = [order[j], order[i]];
     }
 
-    const allowed = reserveSyncMarkers
-      ? order.filter(position => availablePositions.includes(position))
+    const allowedSet = reserveSyncMarkers
+      ? new Set(availablePositions)
+      : null;
+    const allowed = allowedSet
+      ? order.filter(position => allowedSet.has(position))
       : order;
     const carrierCount = MAX_PACKET_BITS * repeats;
     const positions = new Uint32Array(carrierCount);
