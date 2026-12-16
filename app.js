@@ -409,7 +409,7 @@ detectButton.addEventListener("click", async () => {
         setStatus(
           detectStatus,
           "Image watermark detected: " + result.message +
-          " · " + result.copies + " copies per bit checked.",
+          " · decoder: " + result.layersUsed + ".",
           "success"
         );
       } else {
