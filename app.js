@@ -209,7 +209,7 @@ function updateMessageEstimate() {
     isImage = false;
   }
   const limit = isImage ? 12 : 32;
-  const suffix = isImage ? " · Sierpiński image limit" : "";
+  const suffix = isImage ? " · multi-scale image limit" : "";
   $( "message-count" ).textContent = length + " / " + limit + " characters" + suffix;
   if (isImage && length > limit) {
     $("message-count").textContent += " · too long";
@@ -354,8 +354,7 @@ encodeButton.addEventListener("click", async () => {
 
       setStatus(
         encodeStatus,
-        "Finished. " + result.blocksEmbedded + " Sierpiński-triangle carriers embedded, with " +
-        result.copiesPerBit + " copies per bit. Exported as " + extension.toUpperCase() + ".",
+        "Finished. " + result.carriersEmbedded + " carriers embedded across the 1×1, 2×2, and 4×4 layers. Exported as " + extension.toUpperCase() + ".",
         "success"
       );
     }
