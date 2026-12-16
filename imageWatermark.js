@@ -385,9 +385,6 @@ function decodeFromScores(scoreSets) {
   return null;
 }
 
-function hasValidHeader(scoreSets) {
-  return makeBitReaders(scoreSets).some(candidate => parseHeader(candidate.read) !== null);
-}
 
 function measureRegion(pixels, width, height, originX, originY, regionWidth, regionHeight, plans, bitCount) {
   const size = getCanonicalSize(regionWidth, regionHeight);
@@ -418,16 +415,11 @@ function noWatermark(reason = "No image watermark found. Check the selected imag
   return { detected: false, reason };
 }
 
-async function decodeRegion(pixels, width, height, originX, originY, regionWidth, regionHeight, plans, quickHeader = false) {
+async function decodeRegion(pixels, width, height, originX, originY, regionWidth, regionHeight, plans) {
   const measured = measureRegion(
     pixels, width, height, originX, originY,
-    regionWidth, regionHeight, plans,
-    quickHeader ? 6 * 8 : MAX_PACKET_BITS
+    regionWidth, regionHeight, plans, MAX_PACKET_BITS
   );
-
-  if (quickHeader) {
-    return hasValidHeader(measured.scores);
-  }
 
   const decoded = decodeFromScores(measured.scores);
   if (!decoded) return null;
@@ -446,81 +438,6 @@ async function decodeRegion(pixels, width, height, originX, originY, regionWidth
     carriersChecked: decoded.packetLength * 8 *
       (plans.pixel.repeats + plans.block2.repeats + plans.block4.repeats)
   };
-}
-
-async function searchScreenshotRegion(pixels, width, height, key, cache) {
-  // Chat screenshots add borders, padding and message-bubble chrome around
-  // the preview. Their aspect ratio is therefore not the preview's ratio.
-  // Search portrait previews by their own aspect ratio, independently of the
-  // full screenshot dimensions.
-  const previewAspectRatios = [
-    0.5618, 0.438, 0.5625, 0.56, 0.565, 0.555, 0.57, 0.55,
-    0.575, 0.545, 0.58, 0.535, 0.59, 0.52, 0.60, 0.50
-  ];
-  const widthFractions = [
-    0.838, 0.705, 0.835, 0.84, 0.832, 0.845, 0.83, 0.85,
-    0.825, 0.855, 0.82, 0.86, 0.81, 0.87, 0.80, 0.88, 0.90, 0.75
-  ];
-
-  for (const fraction of widthFractions) {
-    const cropWidth = Math.round(width * fraction);
-    if (cropWidth < MIN_IMAGE_DIMENSION || cropWidth > width) continue;
-    const centeredX = Math.floor((width - cropWidth) / 2);
-    const xOffsets = [0, 4, -4, 8, -8, 12, -12, 16, -16];
-
-    for (const aspect of previewAspectRatios) {
-      const cropHeight = Math.round(cropWidth / aspect);
-      if (cropHeight < MIN_IMAGE_DIMENSION || cropHeight > height) continue;
-
-      const { plans } = await getPlansForRegion(key, cropWidth, cropHeight, cache);
-      const maxY = height - cropHeight;
-
-      // Bubble borders can shift the preview slightly off the screen center.
-      for (const offset of xOffsets) {
-        const x = centeredX + offset;
-        if (x < 0 || x + cropWidth > width) continue;
-
-        for (let y = 0; y <= maxY; y += 2) {
-          const headerFound = await decodeRegion(
-            pixels, width, height, x, y, cropWidth, cropHeight,
-            plans, true
-          );
-          if (!headerFound) continue;
-
-          const decoded = await decodeRegion(
-            pixels, width, height, x, y, cropWidth, cropHeight,
-            plans, false
-          );
-          if (decoded) {
-            decoded.screenshotCrop = {
-              x, y, width: cropWidth, height: cropHeight
-            };
-            return decoded;
-          }
-        }
-
-        for (let y = 1; y <= maxY; y += 2) {
-          const headerFound = await decodeRegion(
-            pixels, width, height, x, y, cropWidth, cropHeight,
-            plans, true
-          );
-          if (!headerFound) continue;
-
-          const decoded = await decodeRegion(
-            pixels, width, height, x, y, cropWidth, cropHeight,
-            plans, false
-          );
-          if (decoded) {
-            decoded.screenshotCrop = {
-              x, y, width: cropWidth, height: cropHeight
-            };
-            return decoded;
-          }
-        }
-      }
-    }
-  }
-  return null;
 }
 
 export async function embedImageWatermark({ pixels, width, height, message, key }) {
