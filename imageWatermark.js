@@ -616,10 +616,5 @@ export async function detectImageWatermark({ pixels, width, height, key, searchS
     }
   }
 
-  if (searchScreenshot && height > width) {
-    const found = await searchScreenshotRegion(pixels, width, height, key, cache);
-    if (found) return found;
-  }
-
   return noWatermark("No multi-scale image watermark found. The image may have been recompressed, resized, cropped, or displayed inside a screenshot whose image region could not be located.");
 }
