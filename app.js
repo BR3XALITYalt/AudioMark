@@ -1,27 +1,33 @@
 import { embedWatermark, detectWatermark } from "./watermark.js";
+import { embedImageWatermark, detectImageWatermark } from "./imageWatermark.js";
 import { encodePcm24Wav } from "./wav.js";
 
 const $ = (id) => document.getElementById(id);
 
-const encodeFile = $("encode-file");
+const mediaFile = $("media-file");
+const mediaFileName = $("media-file-name");
+const mediaPreview = $("media-preview");
 const messageInput = $("watermark-message");
 const keyInput = $("watermark-key");
 const strengthInput = $("strength");
 const strengthValue = $("strength-value");
+const strengthControl = $("audio-strength-control");
 const encodeButton = $("encode-button");
 const encodeStatus = $("encode-status");
 const encodeProgress = $("encode-progress");
 const encodeDownload = $("encode-download");
 const outputAudio = $("output-audio");
+const outputImage = $("output-image");
 
-const detectFile = $("detect-file");
 const detectKey = $("detect-key");
 const detectButton = $("detect-button");
 const detectStatus = $("detect-status");
 const detectProgress = $("detect-progress");
 
 const MAX_FILE_BYTES = 250 * 1024 * 1024;
+const MAX_IMAGE_PIXELS = 32 * 1024 * 1024;
 let currentOutputUrl = null;
+let currentPreviewUrl = null;
 
 function setStatus(element, message, state = "") {
   element.textContent = message;
@@ -30,6 +36,21 @@ function setStatus(element, message, state = "") {
 
 function setProgress(element, value) {
   element.value = Math.max(0, Math.min(100, value * 100));
+}
+
+function mediaKind(file) {
+  if (!file) throw new Error("Choose a media file first.");
+
+  const name = file.name.toLowerCase();
+  if (file.type.startsWith("image/") ||
+      /\.(png|jpe?g|webp|gif|bmp|avif|tif|tiff)$/.test(name)) {
+    return "image";
+  }
+  if (file.type.startsWith("audio/") ||
+      /\.(wav|mp3|ogg|oga|opus|flac|m4a|aiff|aif)$/.test(name)) {
+    return "audio";
+  }
+  throw new Error("Choose a supported audio or image file.");
 }
 
 async function decodeAudioFile(file) {
@@ -68,6 +89,62 @@ async function decodeAudioFile(file) {
   }
 }
 
+async function decodeImageFile(file) {
+  if (!file) throw new Error("Choose an image file first.");
+  if (file.size > MAX_FILE_BYTES) {
+    throw new Error("This prototype limits input files to 250 MB to avoid exhausting browser memory.");
+  }
+  if (typeof createImageBitmap !== "function") {
+    throw new Error("This browser does not support local image decoding.");
+  }
+
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+    const { width, height } = bitmap;
+
+    if (width * height > MAX_IMAGE_PIXELS) {
+      throw new Error("This prototype limits images to 32 megapixels to avoid exhausting browser memory.");
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("The browser could not create an image canvas.");
+
+    context.drawImage(bitmap, 0, 0);
+    const imageData = context.getImageData(0, 0, width, height);
+    return { pixels: imageData.data, width, height };
+  } catch (error) {
+    if (error.message.includes("32 megapixels")) throw error;
+    throw new Error("The browser could not decode this image. Try PNG, JPEG, or WebP.");
+  } finally {
+    bitmap?.close();
+  }
+}
+
+function encodeImagePng(pixels, width, height) {
+  return new Promise((resolve, reject) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      reject(new Error("The browser could not create an image canvas."));
+      return;
+    }
+
+    const imageData = context.createImageData(width, height);
+    imageData.data.set(pixels);
+    context.putImageData(imageData, 0, 0);
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("The browser could not export the watermarked PNG."));
+    }, "image/png");
+  });
+}
+
 function formatDuration(seconds) {
   const minutes = Math.floor(seconds / 60);
   const remaining = Math.floor(seconds % 60);
@@ -75,7 +152,31 @@ function formatDuration(seconds) {
 }
 
 function baseName(filename) {
-  return filename.replace(/\.[^.]+$/, "") || "audio";
+  return filename.replace(/\.[^.]+$/, "") || "media";
+}
+
+function setTab(tabName) {
+  const encodeTab = $("encode-tab");
+  const decodeTab = $("decode-tab");
+  const isEncode = tabName === "encode";
+
+  encodeTab.setAttribute("aria-selected", String(isEncode));
+  decodeTab.setAttribute("aria-selected", String(!isEncode));
+  encodeTab.tabIndex = isEncode ? 0 : -1;
+  decodeTab.tabIndex = isEncode ? -1 : 0;
+  $("encode-panel").hidden = !isEncode;
+  $("decode-panel").hidden = isEncode;
+}
+
+for (const tab of document.querySelectorAll("[data-tab]")) {
+  tab.addEventListener("click", () => setTab(tab.dataset.tab));
+  tab.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      const nextTab = tab.dataset.tab === "encode" ? "decode" : "encode";
+      setTab(nextTab);
+      $(nextTab + "-tab").focus();
+    }
+  });
 }
 
 strengthInput.addEventListener("input", () => {
@@ -100,54 +201,133 @@ function updateMessageEstimate() {
 messageInput.addEventListener("input", updateMessageEstimate);
 updateMessageEstimate();
 
+mediaFile.addEventListener("change", () => {
+  const file = mediaFile.files[0];
+
+  if (currentPreviewUrl) {
+    URL.revokeObjectURL(currentPreviewUrl);
+    currentPreviewUrl = null;
+  }
+
+  outputAudio.hidden = true;
+  outputImage.hidden = true;
+  encodeDownload.hidden = true;
+
+  if (!file) {
+    mediaFileName.textContent = "No file selected";
+    mediaPreview.hidden = true;
+    strengthControl.hidden = false;
+    return;
+  }
+
+  const size = (file.size / (1024 * 1024)).toFixed(1) + " MB";
+  let kind = "media";
+  try {
+    kind = mediaKind(file);
+  } catch {
+    // Keep the filename visible so the user can see what was selected.
+  }
+
+  mediaFileName.textContent = file.name + " · " + size + " · " + kind;
+  strengthControl.hidden = kind !== "audio";
+
+  if (kind === "image") {
+    currentPreviewUrl = URL.createObjectURL(file);
+    mediaPreview.src = currentPreviewUrl;
+    mediaPreview.hidden = false;
+  } else {
+    mediaPreview.hidden = true;
+    mediaPreview.removeAttribute("src");
+  }
+
+  setStatus(encodeStatus, "Media file selected. Open Encode to add a watermark.");
+  setStatus(detectStatus, "Media file selected. Open Decode to inspect it.");
+});
+
 encodeButton.addEventListener("click", async () => {
   encodeButton.disabled = true;
   encodeDownload.hidden = true;
   outputAudio.hidden = true;
+  outputImage.hidden = true;
   setProgress(encodeProgress, 0);
 
   try {
-    const file = encodeFile.files[0];
+    const file = mediaFile.files[0];
+    const kind = mediaKind(file);
     const key = keyInput.value;
     const message = messageInput.value;
 
-    setStatus(encodeStatus, "Decoding audio with the browser's native audio decoder…");
-    const audio = await decodeAudioFile(file);
+    if (kind === "audio") {
+      setStatus(encodeStatus, "Decoding audio with the browser's native audio decoder…");
+      const audio = await decodeAudioFile(file);
 
-    setStatus(
-      encodeStatus,
-      "Encoding " + formatDuration(audio.duration) +
-      " of audio at " + audio.sampleRate.toLocaleString() + " Hz…"
-    );
+      setStatus(
+        encodeStatus,
+        "Encoding " + formatDuration(audio.duration) +
+        " of audio at " + audio.sampleRate.toLocaleString() + " Hz…"
+      );
 
-    const result = await embedWatermark({
-      ...audio,
-      message,
-      key,
-      strength: Number(strengthInput.value),
-      onProgress: (value) => setProgress(encodeProgress, value)
-    });
+      const result = await embedWatermark({
+        ...audio,
+        message,
+        key,
+        strength: Number(strengthInput.value),
+        onProgress: (value) => setProgress(encodeProgress, value)
+      });
 
-    setStatus(encodeStatus, "Writing 24-bit PCM WAV…");
-    const blob = encodePcm24Wav(result.channels, result.sampleRate);
+      setStatus(encodeStatus, "Writing 24-bit PCM WAV…");
+      const blob = encodePcm24Wav(result.channels, result.sampleRate);
+      if (currentOutputUrl) URL.revokeObjectURL(currentOutputUrl);
+      currentOutputUrl = URL.createObjectURL(blob);
 
-    if (currentOutputUrl) URL.revokeObjectURL(currentOutputUrl);
-    currentOutputUrl = URL.createObjectURL(blob);
+      encodeDownload.href = currentOutputUrl;
+      encodeDownload.download = baseName(file.name) + ".audiomark.wav";
+      encodeDownload.textContent = "Download watermarked WAV";
+      encodeDownload.hidden = false;
 
-    encodeDownload.href = currentOutputUrl;
-    encodeDownload.download = baseName(file.name) + ".audiomark.wav";
-    encodeDownload.hidden = false;
+      outputAudio.src = currentOutputUrl;
+      outputAudio.hidden = false;
 
-    outputAudio.src = currentOutputUrl;
-    outputAudio.hidden = false;
+      setStatus(
+        encodeStatus,
+        "Finished. " + result.repeats + " complete packet copies embedded; " +
+        result.blocksEmbedded + " blocks carried watermark data and " +
+        result.quietBlocksSkipped + " quiet blocks were skipped.",
+        "success"
+      );
+    } else {
+      setStatus(encodeStatus, "Decoding image pixels…");
+      const image = await decodeImageFile(file);
 
-    setStatus(
-      encodeStatus,
-      "Finished. " + result.repeats + " complete packet copies embedded; " +
-      result.blocksEmbedded + " blocks carried watermark data and " +
-      result.quietBlocksSkipped + " quiet blocks were skipped.",
-      "success"
-    );
+      setStatus(encodeStatus, "Embedding the keyed image watermark…");
+      const result = await embedImageWatermark({
+        ...image,
+        message,
+        key
+      });
+
+      setStatus(encodeStatus, "Writing PNG image…");
+      const blob = await encodeImagePng(result.pixels, result.width, result.height);
+      if (currentOutputUrl) URL.revokeObjectURL(currentOutputUrl);
+      currentOutputUrl = URL.createObjectURL(blob);
+
+      encodeDownload.href = currentOutputUrl;
+      encodeDownload.download = baseName(file.name) + ".audiomark.png";
+      encodeDownload.textContent = "Download watermarked PNG";
+      encodeDownload.hidden = false;
+
+      outputImage.src = currentOutputUrl;
+      outputImage.hidden = false;
+
+      setStatus(
+        encodeStatus,
+        "Finished. The image watermark was embedded across RGB pixel bits (" +
+        result.bitsEmbedded + " message bits, three copies per bit). Exported as PNG.",
+        "success"
+      );
+    }
+
+    setProgress(encodeProgress, 1);
   } catch (error) {
     setStatus(encodeStatus, error.message || String(error), "error");
   } finally {
@@ -160,43 +340,54 @@ detectButton.addEventListener("click", async () => {
   setProgress(detectProgress, 0);
 
   try {
-    setStatus(detectStatus, "Decoding audio with the browser's native audio decoder…");
-    const audio = await decodeAudioFile(detectFile.files[0]);
+    const file = mediaFile.files[0];
+    const kind = mediaKind(file);
+    const key = detectKey.value;
 
-    setStatus(detectStatus, "Searching for a keyed AudioMark signature…");
-    const result = await detectWatermark({
-      ...audio,
-      key: detectKey.value,
-      onProgress: (value) => setProgress(detectProgress, value)
-    });
+    let result;
+    if (kind === "audio") {
+      setStatus(detectStatus, "Decoding audio with the browser's native audio decoder…");
+      const audio = await decodeAudioFile(file);
 
-    if (result.detected) {
-      setStatus(
-        detectStatus,
-        "Watermark detected: " + result.message +
-        " · " + result.repeats + " packet copies examined.",
-        "success"
-      );
+      setStatus(detectStatus, "Searching for a keyed AudioMark signature…");
+      result = await detectWatermark({
+        ...audio,
+        key,
+        onProgress: (value) => setProgress(detectProgress, value)
+      });
+
+      if (result.detected) {
+        setStatus(
+          detectStatus,
+          "Audio watermark detected: " + result.message +
+          " · " + result.repeats + " packet copies examined.",
+          "success"
+        );
+      } else {
+        setStatus(detectStatus, result.reason, "error");
+      }
     } else {
-      setStatus(detectStatus, result.reason, "error");
+      setStatus(detectStatus, "Reading image pixels…");
+      const image = await decodeImageFile(file);
+
+      setStatus(detectStatus, "Searching for a keyed image signature…");
+      result = await detectImageWatermark({ ...image, key });
+
+      if (result.detected) {
+        setStatus(
+          detectStatus,
+          "Image watermark detected: " + result.message +
+          " · " + result.copies + " copies per bit checked.",
+          "success"
+        );
+      } else {
+        setStatus(detectStatus, result.reason, "error");
+      }
+      setProgress(detectProgress, 1);
     }
   } catch (error) {
     setStatus(detectStatus, error.message || String(error), "error");
   } finally {
     detectButton.disabled = false;
   }
-});
-
-encodeFile.addEventListener("change", () => {
-  const file = encodeFile.files[0];
-  $("encode-file-name").textContent = file
-    ? file.name + " · " + (file.size / (1024 * 1024)).toFixed(1) + " MB"
-    : "No file selected";
-});
-
-detectFile.addEventListener("change", () => {
-  const file = detectFile.files[0];
-  $("detect-file-name").textContent = file
-    ? file.name + " · " + (file.size / (1024 * 1024)).toFixed(1) + " MB"
-    : "No file selected";
 });
