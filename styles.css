@@ -1,0 +1,223 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #111;
+  background: #fff;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #fff;
+  color: #111;
+  line-height: 1.5;
+}
+
+.page {
+  width: min(760px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 32px 0 48px;
+}
+
+.site-header {
+  margin-bottom: 28px;
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 18px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 2rem;
+  letter-spacing: -0.04em;
+}
+
+h2 {
+  margin: 0 0 8px;
+  font-size: 1.25rem;
+}
+
+p {
+  margin: 8px 0;
+}
+
+.site-header p,
+.intro,
+.hint,
+.file-name,
+footer span {
+  color: #555;
+}
+
+.site-header p {
+  margin-top: 2px;
+}
+
+.panel {
+  border: 1px solid #d8d8d8;
+  border-radius: 8px;
+  padding: 20px;
+  margin: 18px 0;
+}
+
+.intro {
+  margin: 0 0 18px;
+}
+
+label {
+  display: block;
+  margin: 16px 0 6px;
+  font-weight: 600;
+}
+
+input[type="file"],
+input[type="text"],
+input[type="password"] {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+}
+
+input[type="text"],
+input[type="password"] {
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 1px solid #999;
+  border-radius: 5px;
+  font: inherit;
+  color: inherit;
+  background: #fff;
+}
+
+input:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid #1266cc;
+  outline-offset: 2px;
+}
+
+.file-name,
+.hint {
+  font-size: 0.875rem;
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.range-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.range-row label {
+  margin-bottom: 6px;
+}
+
+.range-row output {
+  font-variant-numeric: tabular-nums;
+}
+
+input[type="range"] {
+  width: 100%;
+  accent-color: #1469c7;
+}
+
+button,
+.download {
+  display: inline-block;
+  margin-top: 18px;
+  min-height: 42px;
+  padding: 9px 14px;
+  border: 1px solid #111;
+  border-radius: 5px;
+  background: #111;
+  color: white;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.download {
+  background: #fff;
+  color: #111;
+  border-color: #777;
+  margin-right: 12px;
+}
+
+progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin-top: 16px;
+  accent-color: #1469c7;
+}
+
+.status {
+  min-height: 1.5em;
+  overflow-wrap: anywhere;
+}
+
+.status[data-state="success"] {
+  color: #176b32;
+}
+
+.status[data-state="error"] {
+  color: #a12222;
+}
+
+audio {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
+}
+
+.notes {
+  margin: 28px 0;
+}
+
+.notes h2 {
+  margin-bottom: 10px;
+}
+
+.notes p {
+  color: #444;
+}
+
+footer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-top: 1px solid #ddd;
+  padding-top: 16px;
+  font-size: 0.875rem;
+}
+
+a {
+  color: #075cba;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 520px) {
+  .page {
+    width: min(100% - 24px, 760px);
+    padding-top: 22px;
+  }
+
+  .panel {
+    padding: 15px;
+  }
+}
