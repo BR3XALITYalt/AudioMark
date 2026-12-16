@@ -1,5 +1,6 @@
 import {
   embedImageSyncMarkers,
+  createImageSyncMask,
   registerImageFromSyncMarkers
 } from "./imageRegistration.js";
 
@@ -179,7 +180,7 @@ function ditheredAdjustment(delta, x, y, size) {
   return Math.sign(delta) * (whole + fractionalStep);
 }
 
-function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, originY, regionWidth, regionHeight, x, y, size, delta) {
+function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, originY, regionWidth, regionHeight, x, y, size, delta, reservedMask = null) {
   const bounds = sourceBounds(
     x, y, size, width, height, gridWidth, gridHeight,
     originX, originY, regionWidth, regionHeight
@@ -189,6 +190,15 @@ function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, origi
     let offset = (py * width + bounds.x0) * 4;
     for (let px = bounds.x0; px < bounds.x1; px++, offset += 4) {
       if (pixels[offset + 3] === 0) continue;
+
+      if (reservedMask) {
+        const gx = Math.min(gridWidth - 1,
+          Math.floor((px - originX) * gridWidth / regionWidth));
+        const gy = Math.min(gridHeight - 1,
+          Math.floor((py - originY) * gridHeight / regionHeight));
+        if (reservedMask[gy * gridWidth + gx]) continue;
+      }
+
       const adjustment = ditheredAdjustment(delta, px, py, size);
       if (adjustment === 0) continue;
       pixels[offset] = Math.max(0, Math.min(255, pixels[offset] + adjustment));
@@ -273,7 +283,7 @@ function localResidual(integral, gridWidth, gridHeight, x, y, size) {
   return innerSum / innerArea - ringSum / ringArea;
 }
 
-function applyLayer(output, width, height, gridWidth, gridHeight, plan, bits, originX = 0, originY = 0, regionWidth = width, regionHeight = height) {
+function applyLayer(output, width, height, gridWidth, gridHeight, plan, bits, reservedMask = null, originX = 0, originY = 0, regionWidth = width, regionHeight = height) {
   const carrierCount = bits.length * plan.repeats;
 
   for (let i = 0; i < carrierCount; i++) {
@@ -286,7 +296,7 @@ function applyLayer(output, width, height, gridWidth, gridHeight, plan, bits, or
     applyBlock(
       output, width, height, gridWidth, gridHeight,
       originX, originY, regionWidth, regionHeight,
-      x, y, plan.size, delta
+      x, y, plan.size, delta, reservedMask
     );
   }
 }
@@ -450,13 +460,8 @@ export async function embedImageWatermark({ pixels, width, height, message, key 
   const plans = await createLayerPlans(key, grid.width, grid.height);
   const output = new Uint8ClampedArray(pixels);
 
-  for (const layerId of EMBED_ORDER) {
-    applyLayer(
-      output, width, height, grid.width, grid.height,
-      plans[layerId], bits
-    );
-  }
-
+  // Embed synchronization first, then reserve those coordinates so payload
+  // carriers cannot overwrite the registration pattern.
   const syncMarkers = await embedImageSyncMarkers({
     pixels: output,
     originalPixels: pixels,
@@ -466,6 +471,14 @@ export async function embedImageWatermark({ pixels, width, height, message, key 
     gridHeight: grid.height,
     key
   });
+  const reservedMask = createImageSyncMask(grid.width, grid.height);
+
+  for (const layerId of EMBED_ORDER) {
+    applyLayer(
+      output, width, height, grid.width, grid.height,
+      plans[layerId], bits, reservedMask
+    );
+  }
 
   const carriersEmbedded = LAYERS.reduce(
     (total, layer) => total + bits.length * plans[layer.id].repeats,
