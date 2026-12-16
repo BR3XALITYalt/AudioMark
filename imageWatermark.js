@@ -535,7 +535,7 @@ export async function detectImageWatermark({ pixels, width, height, key, searchS
   );
   if (direct) return direct;
 
-  if (searchScreenshot) {
+  if (searchScreenshot && height > width) {
     const found = await searchScreenshotRegion(pixels, width, height, key, cache);
     if (found) return found;
   }
