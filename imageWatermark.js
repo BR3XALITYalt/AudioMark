@@ -443,84 +443,34 @@ async function decodeRegion(pixels, width, height, originX, originY, regionWidth
 }
 
 async function searchScreenshotRegion(pixels, width, height, key, cache) {
-  const aspect = width / height;
-  const fractions = [0.705, 0.70, 0.71, 0.69, 0.715, 0.685, 0.72, 0.675, 0.725, 0.65, 0.75, 0.60, 0.80, 0.55, 0.85, 0.90, 0.95];
+  // Chat screenshots add borders, padding and message-bubble chrome around
+  // the preview. Their aspect ratio is therefore not the preview's ratio.
+  // Search portrait previews by their own aspect ratio, independently of the
+  // full screenshot dimensions.
+  const previewAspectRatios = [
+    0.5618, 0.5625, 0.56, 0.565, 0.555, 0.57, 0.55, 0.575,
+    0.545, 0.58, 0.535, 0.59, 0.52, 0.60, 0.50, 0.625
+  ];
+  const widthFractions = [
+    0.838, 0.835, 0.84, 0.832, 0.845, 0.83, 0.85, 0.825,
+    0.855, 0.82, 0.86, 0.81, 0.87, 0.80, 0.88, 0.90, 0.75, 0.70
+  ];
 
-  // BitChat's portrait preview is commonly centered and keeps its own aspect
-  // ratio, which can differ slightly from the full screenshot's ratio.
-  // Check that likely placement at fine vertical resolution before doing
-  // the broader coarse search below.
-  const centeredWidth = Math.round(width * fractions[0]);
-  const centeredHeight = Math.round(centeredWidth / aspect) + 3;
-
-  if (centeredWidth >= MIN_IMAGE_DIMENSION &&
-      centeredHeight >= MIN_IMAGE_DIMENSION &&
-      centeredWidth <= width && centeredHeight <= height) {
-    const x = Math.floor((width - centeredWidth) / 2);
-    const maxY = height - centeredHeight;
-    const { plans } = await getPlansForRegion(key, centeredWidth, centeredHeight, cache);
-
-    for (let y = 0; y <= maxY; y += 2) {
-      const headerFound = await decodeRegion(
-        pixels, width, height, x, y, centeredWidth, centeredHeight,
-        plans, true
-      );
-      if (!headerFound) continue;
-
-      const decoded = await decodeRegion(
-        pixels, width, height, x, y, centeredWidth, centeredHeight,
-        plans, false
-      );
-      if (decoded) {
-        decoded.screenshotCrop = {
-          x, y, width: centeredWidth, height: centeredHeight
-        };
-        return decoded;
-      }
-    }
-
-    // Repeat the same scan on odd rows so the preview's top edge need not
-    // align to an even screenshot coordinate.
-    for (let y = 1; y <= maxY; y += 2) {
-      const headerFound = await decodeRegion(
-        pixels, width, height, x, y, centeredWidth, centeredHeight,
-        plans, true
-      );
-      if (!headerFound) continue;
-
-      const decoded = await decodeRegion(
-        pixels, width, height, x, y, centeredWidth, centeredHeight,
-        plans, false
-      );
-      if (decoded) {
-        decoded.screenshotCrop = {
-          x, y, width: centeredWidth, height: centeredHeight
-        };
-        return decoded;
-      }
-    }
-  }
-
-  // Fallback for previews that are not centered or use a different layout.
-  for (const fraction of fractions) {
+  for (const fraction of widthFractions) {
     const cropWidth = Math.round(width * fraction);
-    const cropHeight = Math.round(cropWidth / aspect);
-    if (cropWidth < MIN_IMAGE_DIMENSION || cropHeight < MIN_IMAGE_DIMENSION ||
-        cropWidth > width || cropHeight > height) continue;
+    if (cropWidth < MIN_IMAGE_DIMENSION || cropWidth > width) continue;
+    const x = Math.floor((width - cropWidth) / 2);
 
-    const { plans } = await getPlansForRegion(key, cropWidth, cropHeight, cache);
-    const maxX = width - cropWidth;
-    const maxY = height - cropHeight;
-    const stepX = Math.max(4, Math.round(cropWidth / 40));
-    const stepY = Math.max(4, Math.round(cropHeight / 40));
-    const xs = new Set([0, maxX]);
-    const ys = new Set([0, maxY]);
+    for (const aspect of previewAspectRatios) {
+      const cropHeight = Math.round(cropWidth / aspect);
+      if (cropHeight < MIN_IMAGE_DIMENSION || cropHeight > height) continue;
 
-    for (let x = 0; x <= maxX; x += stepX) xs.add(x);
-    for (let y = 0; y <= maxY; y += stepY) ys.add(y);
+      const { plans } = await getPlansForRegion(key, cropWidth, cropHeight, cache);
+      const maxY = height - cropHeight;
 
-    for (const y of ys) {
-      for (const x of xs) {
+      // BitChat image previews are centered horizontally, but their vertical
+      // position depends on the bubble and timestamp. Scan every second row.
+      for (let y = 0; y <= maxY; y += 2) {
         const headerFound = await decodeRegion(
           pixels, width, height, x, y, cropWidth, cropHeight,
           plans, true
@@ -532,7 +482,29 @@ async function searchScreenshotRegion(pixels, width, height, key, cache) {
           plans, false
         );
         if (decoded) {
-          decoded.screenshotCrop = { x, y, width: cropWidth, height: cropHeight };
+          decoded.screenshotCrop = {
+            x, y, width: cropWidth, height: cropHeight
+          };
+          return decoded;
+        }
+      }
+
+      // Include odd-row alignments without repeating the even-row work.
+      for (let y = 1; y <= maxY; y += 2) {
+        const headerFound = await decodeRegion(
+          pixels, width, height, x, y, cropWidth, cropHeight,
+          plans, true
+        );
+        if (!headerFound) continue;
+
+        const decoded = await decodeRegion(
+          pixels, width, height, x, y, cropWidth, cropHeight,
+          plans, false
+        );
+        if (decoded) {
+          decoded.screenshotCrop = {
+            x, y, width: cropWidth, height: cropHeight
+          };
           return decoded;
         }
       }
