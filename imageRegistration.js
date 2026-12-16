@@ -658,7 +658,7 @@ export async function debugImageRegistration({ pixels, width, height, key }) {
     size,
     expectedMarkers,
     markerGridScores,
-    candidates: candidateSets.map(list => list.slice(0, 12).map(candidate => ({
+    candidates: candidateSets.map(list => list.slice(0, 40).map(candidate => ({
       x: candidate.x,
       y: candidate.y,
       radius: candidate.radius,
