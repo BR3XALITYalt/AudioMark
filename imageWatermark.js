@@ -145,23 +145,29 @@ async function createLayerPlans(key, gridWidth, gridHeight, reserveSyncMarkers =
       throw new Error("The image is too small for all three watermark scales. Use a larger image or a less extreme aspect ratio.");
     }
 
-    const label = (reserveSyncMarkers ? "AudioMark-Multiscale-Pixels-v6:" : "AudioMark-Multiscale-Pixels-v4:") +
+    // Preserve the original full-grid keyed shuffle. Remove reserved
+    // registration cells only after shuffling so the payload distribution
+    // changes as little as possible.
+    const label = "AudioMark-Multiscale-Pixels-v4:" +
       layer.id + ":" + gridWidth + "x" + gridHeight;
     const material = new TextEncoder().encode(key + "\u0000" + label);
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", material));
     const random = makeRandom(digest);
-    const order = availablePositions;
+    const order = Array.from({ length: columns * rows }, (_, index) => index);
 
     for (let i = order.length - 1; i > 0; i--) {
       const j = random.next() % (i + 1);
       [order[i], order[j]] = [order[j], order[i]];
     }
 
+    const allowed = reserveSyncMarkers
+      ? order.filter(position => availablePositions.includes(position))
+      : order;
     const carrierCount = MAX_PACKET_BITS * repeats;
     const positions = new Uint32Array(carrierCount);
     const polarities = new Int8Array(carrierCount);
     for (let i = 0; i < carrierCount; i++) {
-      positions[i] = order[i];
+      positions[i] = allowed[i];
       polarities[i] = (random.next() & 1) === 0 ? -1 : 1;
     }
 
