@@ -518,7 +518,7 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
                 }
               }
 
-              if (inliers.length < 5) continue;
+              if (inliers.length < 7) continue;
               radiusError /= inliers.length;
               const refined = fitAffineLeastSquares(inliers) || transform;
               const refinedNormX = Math.hypot(refined.a, refined.c);
@@ -533,6 +533,7 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
                 residual += Math.hypot(estimate.x - point.x, estimate.y - point.y) ** 2;
               }
               residual = Math.sqrt(residual / inliers.length);
+              if (residual > 6) continue;
               const quality = inliers.reduce((sum, point) => sum + point.score * point.correlation, 0);
               const inputAspect = targetWidth / targetHeight;
               const aspectMismatch = Math.min(
@@ -540,8 +541,8 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
                 Math.abs(Math.log(aspect * inputAspect))
               );
               const refinedDeterminant = refined.a * refined.d - refined.b * refined.c;
-              const rank = inliers.length * 10 + quality -
-                residual * 2 - radiusError * 8 - aspectMismatch * 25;
+              const rank = inliers.length * 100 + quality -
+                residual * 10 - radiusError * 8 - aspectMismatch * 25;
 
               if (!best || rank > best.rank) {
                 best = {
