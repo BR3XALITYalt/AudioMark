@@ -162,7 +162,7 @@ function makeCarrier(seedWords, bitPosition, length, sampleRate, detector = fals
     for (let i = 0; i < length; i++) carrier[i] *= scale;
   }
 
-  return detector ? filterBand(carrier, sampleRate) : carrier;
+  return carrier;
 }
 
 function crc16(bytes) {
