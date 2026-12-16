@@ -1,7 +1,8 @@
 const MARKER_ROWS = 3;
 const MARKER_COLUMNS = 3;
-const RING_COUNT = 12;
-const MARKER_RADIUS_RATIO = 0.12;
+const MARKER_GRID_SIZE = 16;
+const MARKER_CHIP_SIZE = 2;
+const MARKER_RADIUS = MARKER_GRID_SIZE * MARKER_CHIP_SIZE / 2;
 const MARKER_STRENGTH = 1.00;
 const GRID_X = [0.14, 0.50, 0.86];
 const GRID_Y = [0.12, 0.50, 0.88];
@@ -19,45 +20,31 @@ function makeRandom(seedBytes) {
   };
 }
 
-function popcount(value) {
-  let count = 0;
-  while (value) {
-    value &= value - 1;
-    count++;
-  }
-  return count;
-}
-
-function hammingDistance(a, b) {
-  return popcount(a ^ b);
-}
-
 async function createMarkerCodes(key) {
   if (!globalThis.crypto?.subtle) {
     throw new Error("Web Crypto is unavailable. Open AudioMark over HTTPS or localhost.");
   }
 
-  const material = new TextEncoder().encode(key + "\u0000AudioMark-invisible-registration-v1");
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", material));
-  const random = makeRandom(digest);
-  const candidates = Array.from({ length: 1 << RING_COUNT }, (_, value) => value)
-    .filter(value => popcount(value) === RING_COUNT / 2);
-
-  for (let i = candidates.length - 1; i > 0; i--) {
-    const j = random.next() % (i + 1);
-    [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
-  }
-
   const codes = [];
-  for (const value of candidates) {
-    if (codes.every(code => hammingDistance(code, value) >= 4)) {
-      codes.push(value);
-      if (codes.length === MARKER_ROWS * MARKER_COLUMNS) break;
-    }
-  }
+  for (let markerId = 0; markerId < MARKER_ROWS * MARKER_COLUMNS; markerId++) {
+    const material = new TextEncoder().encode(
+      key + "\\u0000AudioMark-invisible-registration-v4:" + markerId
+    );
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", material));
+    const random = makeRandom(digest);
+    const order = Array.from({ length: MARKER_GRID_SIZE * MARKER_GRID_SIZE },
+      (_, index) => index);
 
-  if (codes.length !== MARKER_ROWS * MARKER_COLUMNS) {
-    throw new Error("Could not generate the image registration markers.");
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = random.next() % (i + 1);
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+
+    const code = new Int8Array(order.length);
+    for (let i = 0; i < order.length; i++) {
+      code[order[i]] = i < order.length / 2 ? -1 : 1;
+    }
+    codes.push(code);
   }
   return codes;
 }
@@ -70,11 +57,11 @@ function canonicalSize(width, height) {
   };
 }
 
-function sourceBounds(x, y, width, height, gridWidth, gridHeight) {
+function sourceBounds(x, y, size, width, height, gridWidth, gridHeight) {
   const x0 = Math.floor(x * width / gridWidth);
-  const x1 = Math.max(x0 + 1, Math.floor((x + 1) * width / gridWidth));
+  const x1 = Math.max(x0 + 1, Math.floor((x + size) * width / gridWidth));
   const y0 = Math.floor(y * height / gridHeight);
-  const y1 = Math.max(y0 + 1, Math.floor((y + 1) * height / gridHeight));
+  const y1 = Math.max(y0 + 1, Math.floor((y + size) * height / gridHeight));
   return {
     x0,
     x1: Math.min(width, x1),
@@ -98,25 +85,19 @@ function ditheredStep(delta, x, y) {
 
 export function createImageSyncMask(gridWidth, gridHeight) {
   const mask = new Uint8Array(gridWidth * gridHeight);
-  const radius = Math.max(8, Math.round(Math.min(gridWidth, gridHeight) * MARKER_RADIUS_RATIO));
-
   for (let row = 0; row < MARKER_ROWS; row++) {
     for (let column = 0; column < MARKER_COLUMNS; column++) {
       const centerX = Math.round(GRID_X[column] * (gridWidth - 1));
       const centerY = Math.round(GRID_Y[row] * (gridHeight - 1));
-
-      for (let y = Math.max(0, centerY - radius); y <= Math.min(gridHeight - 1, centerY + radius); y++) {
-        for (let x = Math.max(0, centerX - radius); x <= Math.min(gridWidth - 1, centerX + radius); x++) {
-          const dx = x - centerX;
-          const dy = y - centerY;
-          if (dx * dx + dy * dy < radius * radius) {
-            mask[y * gridWidth + x] = 1;
-          }
+      const left = centerX - MARKER_RADIUS;
+      const top = centerY - MARKER_RADIUS;
+      for (let y = Math.max(0, top); y < Math.min(gridHeight, top + MARKER_GRID_SIZE * MARKER_CHIP_SIZE); y++) {
+        for (let x = Math.max(0, left); x < Math.min(gridWidth, left + MARKER_GRID_SIZE * MARKER_CHIP_SIZE); x++) {
+          mask[y * gridWidth + x] = 1;
         }
       }
     }
   }
-
   return mask;
 }
 
@@ -124,25 +105,25 @@ export async function embedImageSyncMarkers({
   pixels, originalPixels = pixels, width, height, gridWidth, gridHeight, key
 }) {
   const codes = await createMarkerCodes(key);
-  const radius = Math.max(8, Math.round(Math.min(gridWidth, gridHeight) * MARKER_RADIUS_RATIO));
 
   for (let row = 0; row < MARKER_ROWS; row++) {
     for (let column = 0; column < MARKER_COLUMNS; column++) {
       const markerId = row * MARKER_COLUMNS + column;
       const centerX = Math.round(GRID_X[column] * (gridWidth - 1));
       const centerY = Math.round(GRID_Y[row] * (gridHeight - 1));
+      const left = centerX - MARKER_RADIUS;
+      const top = centerY - MARKER_RADIUS;
       const code = codes[markerId];
 
-      for (let gy = Math.max(0, centerY - radius); gy <= Math.min(gridHeight - 1, centerY + radius); gy++) {
-        for (let gx = Math.max(0, centerX - radius); gx <= Math.min(gridWidth - 1, centerX + radius); gx++) {
-          const dx = gx - centerX;
-          const dy = gy - centerY;
-          const distance = Math.sqrt(dx * dx + dy * dy);
-          if (distance >= radius) continue;
-
-          const ring = Math.min(RING_COUNT - 1, Math.floor(distance / radius * RING_COUNT));
-          const polarity = (code >>> ring) & 1 ? 1 : -1;
-          const bounds = sourceBounds(gx, gy, width, height, gridWidth, gridHeight);
+      for (let chipY = 0; chipY < MARKER_GRID_SIZE; chipY++) {
+        for (let chipX = 0; chipX < MARKER_GRID_SIZE; chipX++) {
+          const polarity = code[chipY * MARKER_GRID_SIZE + chipX];
+          const bounds = sourceBounds(
+            left + chipX * MARKER_CHIP_SIZE,
+            top + chipY * MARKER_CHIP_SIZE,
+            MARKER_CHIP_SIZE,
+            width, height, gridWidth, gridHeight
+          );
 
           for (let py = bounds.y0; py < bounds.y1; py++) {
             let offset = (py * width + bounds.x0) * 4;
@@ -151,8 +132,6 @@ export async function embedImageSyncMarkers({
               const adjustment = ditheredStep(polarity * MARKER_STRENGTH, px, py);
               if (adjustment === 0) continue;
 
-              // Keep the combined watermark inside the established per-channel
-              // invisibility bound, even where payload and registration overlap.
               if (
                 Math.abs(pixels[offset] + adjustment - originalPixels[offset]) > 4 ||
                 Math.abs(pixels[offset + 1] + adjustment - originalPixels[offset + 1]) > 4 ||
@@ -171,7 +150,7 @@ export async function embedImageSyncMarkers({
 
   return {
     count: MARKER_ROWS * MARKER_COLUMNS,
-    radius,
+    chipSize: MARKER_CHIP_SIZE,
     strength: MARKER_STRENGTH
   };
 }
@@ -203,161 +182,96 @@ function buildCanonicalLuma(pixels, width, height, gridWidth, gridHeight) {
   return luma;
 }
 
-function makeRingOffsets(radius, width) {
-  const rings = Array.from({ length: RING_COUNT }, () => []);
-  for (let dy = -radius; dy <= radius; dy++) {
-    for (let dx = -radius; dx <= radius; dx++) {
-      const distance = Math.sqrt(dx * dx + dy * dy);
-      if (distance >= radius) continue;
-      const ring = Math.min(RING_COUNT - 1, Math.floor(distance / radius * RING_COUNT));
-      rings[ring].push(dy * width + dx);
+function buildIntegralImage(values, width, height) {
+  const stride = width + 1;
+  const integral = new Float64Array(stride * (height + 1));
+  for (let y = 1; y <= height; y++) {
+    let rowSum = 0;
+    const sourceOffset = (y - 1) * width;
+    const targetOffset = y * stride;
+    const previousOffset = (y - 1) * stride;
+    for (let x = 1; x <= width; x++) {
+      rowSum += values[sourceOffset + x - 1];
+      integral[targetOffset + x] = integral[previousOffset + x] + rowSum;
     }
   }
-  return rings.map(ring => Int32Array.from(ring));
+  return integral;
 }
 
-function detrendRingMeans(means) {
-  // Remove smooth radial brightness changes caused by the host image.
-  const matrix = [];
+function rectangleSum(integral, stride, x0, y0, x1, y1) {
+  return integral[y1 * stride + x1] - integral[y0 * stride + x1] -
+    integral[y1 * stride + x0] + integral[y0 * stride + x0];
+}
+
+function scorePatchAt(integral, width, height, centerX, centerY, chipSize, code, coarse = false) {
+  const chipsPerAxis = MARKER_GRID_SIZE;
+  const patchSide = chipsPerAxis * chipSize;
+  const left = centerX - patchSide / 2;
+  const top = centerY - patchSide / 2;
+  if (left < 0 || top < 0 || left + patchSide > width || top + patchSide > height) {
+    return { score: 0, correlation: 0 };
+  }
+
+  const stride = width + 1;
+  const sampleStep = coarse ? 2 : 1;
   const values = [];
-  for (let ring = 0; ring < RING_COUNT; ring++) {
-    const t = (2 * ring / (RING_COUNT - 1)) - 1;
-    matrix.push([1, t, t * t]);
-    values.push(means[ring]);
-  }
+  const signs = [];
+  let sum = 0;
 
-  const normal = [[0,0,0],[0,0,0],[0,0,0]];
-  const rhs = [0,0,0];
-  for (let row = 0; row < RING_COUNT; row++) {
-    const basis = matrix[row];
-    for (let i = 0; i < 3; i++) {
-      rhs[i] += basis[i] * values[row];
-      for (let j = 0; j < 3; j++) normal[i][j] += basis[i] * basis[j];
+  for (let row = 0; row < chipsPerAxis; row += sampleStep) {
+    for (let column = 0; column < chipsPerAxis; column += sampleStep) {
+      const x0 = left + column * chipSize;
+      const y0 = top + row * chipSize;
+      const x1 = x0 + chipSize;
+      const y1 = y0 + chipSize;
+      const average = rectangleSum(integral, stride, x0, y0, x1, y1) /
+        (chipSize * chipSize);
+      values.push(average);
+      signs.push(code[row * chipsPerAxis + column]);
+      sum += average;
     }
   }
 
-  const trend = solve3(normal, rhs);
-  if (!trend) return null;
-
-  const residuals = new Float64Array(RING_COUNT);
-  for (let ring = 0; ring < RING_COUNT; ring++) {
-    const t = (2 * ring / (RING_COUNT - 1)) - 1;
-    residuals[ring] = means[ring] -
-      (trend[0] + trend[1] * t + trend[2] * t * t);
-  }
-  return residuals;
-}
-
-function scoreRingCode(residuals, code) {
-  if (!residuals) return { score: 0, correlation: 0 };
+  const mean = sum / values.length;
   let dot = 0;
   let energy = 0;
-  for (let ring = 0; ring < RING_COUNT; ring++) {
-    dot += residuals[ring] * (((code >>> ring) & 1) ? 1 : -1);
-    energy += residuals[ring] * residuals[ring];
+  for (let i = 0; i < values.length; i++) {
+    const residual = values[i] - mean;
+    dot += residual * signs[i];
+    energy += residual * residual;
   }
 
   return {
-    score: dot / RING_COUNT,
-    correlation: energy > 1e-9
-      ? dot / Math.sqrt(energy * RING_COUNT)
-      : 0
+    score: dot / values.length,
+    correlation: energy > 1e-9 ? dot / Math.sqrt(energy * values.length) : 0
   };
 }
 
-function scoreMarkerAt(luma, width, centerX, centerY, rings, code) {
-  const means = new Float64Array(RING_COUNT);
-
-  for (let ring = 0; ring < RING_COUNT; ring++) {
-    const offsets = rings[ring];
-    if (offsets.length < 4) return { score: 0, correlation: 0 };
-    let sum = 0;
-    for (let i = 0; i < offsets.length; i++) {
-      sum += luma[centerY * width + centerX + offsets[i]];
-    }
-    means[ring] = sum / offsets.length;
-  }
-
-  return scoreRingCode(detrendRingMeans(means), code);
-}
-
-function addTopCandidate(list, candidate, limit = 256) {
-  const quality = candidate.score * candidate.correlation;
-
-  // Keep spatially separated peaks. A global top-N list tends to fill with
-  // strong natural image features and can discard a real, quieter marker.
-  for (let i = 0; i < list.length; i++) {
-    const existing = list[i];
-    const separation = Math.max(
-      5,
-      Math.min(candidate.radius, existing.radius) * 0.65
-    );
-    if (Math.hypot(candidate.x - existing.x, candidate.y - existing.y) < separation) {
-      const existingQuality = existing.score * existing.correlation;
-      if (quality > existingQuality) list[i] = candidate;
-      list.sort((a, b) => (b.score * b.correlation) - (a.score * a.correlation));
-      return;
-    }
-  }
-
-  list.push(candidate);
-  list.sort((a, b) => (b.score * b.correlation) - (a.score * a.correlation));
-  if (list.length > limit) list.length = limit;
-}
-
-function pruneCandidates(candidates, limit = 4) {
-  const sorted = [...candidates].sort(
-    (a, b) => (b.score * b.correlation) - (a.score * a.correlation)
-  );
-  const result = [];
-  for (const candidate of sorted) {
-    const duplicate = result.some(other =>
-      Math.hypot(candidate.x - other.x, candidate.y - other.y) <
-      Math.max(4, Math.min(candidate.radius, other.radius) * 0.30)
-    );
-    if (!duplicate) result.push(candidate);
-    if (result.length >= limit) break;
-  }
-  return result;
-}
-
 function scanMarkerCandidates(luma, width, height, codes) {
-  const minDimension = Math.min(width, height);
-  const minRadius = Math.max(10, Math.round(minDimension * 0.08));
-  const maxRadius = Math.min(56, Math.round(minDimension * 0.16));
+  const integral = buildIntegralImage(luma, width, height);
   const candidates = Array.from({ length: codes.length }, () => []);
+  const chipSizes = [1, 2, 3];
+  const step = 2;
 
-  for (let radius = minRadius; radius <= maxRadius; radius += 1) {
-    const rings = makeRingOffsets(radius, width);
-    const margin = radius + 1;
-    for (let y = margin; y < height - margin; y += 4) {
-      for (let x = margin; x < width - margin; x += 4) {
-        const ringMeans = new Float64Array(RING_COUNT);
-        let overall = 0;
-        let valid = true;
+  for (const chipSize of chipSizes) {
+    const radius = MARKER_GRID_SIZE * chipSize / 2;
+    const margin = Math.ceil(radius);
 
-        for (let ring = 0; ring < RING_COUNT; ring++) {
-          const offsets = rings[ring];
-          if (offsets.length < 4) {
-            valid = false;
-            break;
-          }
-          let sum = 0;
-          for (let i = 0; i < offsets.length; i++) {
-            sum += luma[y * width + x + offsets[i]];
-          }
-          ringMeans[ring] = sum / offsets.length;
-          overall += ringMeans[ring];
-        }
-        if (!valid) continue;
-
-        const residuals = detrendRingMeans(ringMeans);
-        if (!residuals) continue;
+    for (let centerY = margin; centerY < height - margin; centerY += step) {
+      for (let centerX = margin; centerX < width - margin; centerX += step) {
         for (let markerId = 0; markerId < codes.length; markerId++) {
-          const { score, correlation } = scoreRingCode(residuals, codes[markerId]);
-          if (score > 0 && correlation > 0) {
+          const result = scorePatchAt(
+            integral, width, height, centerX, centerY,
+            chipSize, codes[markerId], true
+          );
+          if (result.score > 0.04 && result.correlation > 0.18) {
             addTopCandidate(candidates[markerId], {
-              x, y, radius, score, correlation
+              x: centerX,
+              y: centerY,
+              radius,
+              chipSize,
+              score: result.score,
+              correlation: result.correlation
             });
           }
         }
@@ -366,21 +280,27 @@ function scanMarkerCandidates(luma, width, height, codes) {
   }
 
   return candidates.map((list, markerId) => {
-    const coarse = pruneCandidates(list, 64);
+    const coarse = pruneCandidates(list, 32);
     const refined = [];
 
     for (const candidate of coarse) {
-      for (let radius = Math.max(minRadius, candidate.radius - 2);
-           radius <= Math.min(maxRadius, candidate.radius + 2); radius++) {
-        const rings = makeRingOffsets(radius, width);
+      for (let chipSize = Math.max(1, candidate.chipSize - 1);
+           chipSize <= Math.min(4, candidate.chipSize + 1); chipSize++) {
+        const radius = MARKER_GRID_SIZE * chipSize / 2;
         for (let dy = -2; dy <= 2; dy++) {
           for (let dx = -2; dx <= 2; dx++) {
             const x = candidate.x + dx;
             const y = candidate.y + dy;
-            if (x < radius || y < radius || x >= width - radius || y >= height - radius) continue;
-            const result = scoreMarkerAt(luma, width, x, y, rings, codes[markerId]);
-            if (result.score > 0 && result.correlation > 0) {
-              refined.push({ x, y, radius, ...result });
+            const result = scorePatchAt(
+              integral, width, height, x, y,
+              chipSize, codes[markerId], false
+            );
+            if (result.score > 0.08 && result.correlation > 0.22) {
+              refined.push({
+                x, y, radius, chipSize,
+                score: result.score,
+                correlation: result.correlation
+              });
             }
           }
         }
@@ -532,7 +452,7 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
               if (Math.abs(scaleX - scaleY) / scale > 0.22) continue;
               if (scale < 0.30 || scale > 3.5) continue;
 
-              const expectedRadius = Math.max(8, Math.round(Math.min(inferredWidth, inferredHeight) * MARKER_RADIUS_RATIO)) * scale;
+              const expectedRadius = MARKER_RADIUS * scale;
               const tolerance = Math.max(3, expectedRadius * 0.35);
               const inliers = [];
               let radiusError = 0;
@@ -665,7 +585,7 @@ export async function debugImageRegistration({ pixels, width, height, key }) {
   const codes = await createMarkerCodes(key);
   const candidateSets = scanMarkerCandidates(luma, size.width, size.height, codes);
   const transform = fitRegisteredTransform(candidateSets, size.width, size.height);
-  const expectedRadius = Math.max(8, Math.round(Math.min(size.width, size.height) * MARKER_RADIUS_RATIO));
+  const expectedRadius = MARKER_RADIUS;
   const expectedMarkers = [];
   const markerGridScores = [];
   const rings = makeRingOffsets(expectedRadius, size.width);
