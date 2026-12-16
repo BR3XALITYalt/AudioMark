@@ -97,7 +97,7 @@ function ditheredStep(delta, x, y) {
 }
 
 export async function embedImageSyncMarkers({
-  pixels, width, height, gridWidth, gridHeight, key
+  pixels, originalPixels = pixels, width, height, gridWidth, gridHeight, key
 }) {
   const codes = await createMarkerCodes(key);
   const radius = Math.max(8, Math.round(Math.min(gridWidth, gridHeight) * MARKER_RADIUS_RATIO));
@@ -126,6 +126,15 @@ export async function embedImageSyncMarkers({
               if (pixels[offset + 3] === 0) continue;
               const adjustment = ditheredStep(polarity * MARKER_STRENGTH, px, py);
               if (adjustment === 0) continue;
+
+              // Keep the combined watermark inside the established per-channel
+              // invisibility bound, even where payload and registration overlap.
+              if (
+                Math.abs(pixels[offset] + adjustment - originalPixels[offset]) > 4 ||
+                Math.abs(pixels[offset + 1] + adjustment - originalPixels[offset + 1]) > 4 ||
+                Math.abs(pixels[offset + 2] + adjustment - originalPixels[offset + 2]) > 4
+              ) continue;
+
               pixels[offset] = Math.max(0, Math.min(255, pixels[offset] + adjustment));
               pixels[offset + 1] = Math.max(0, Math.min(255, pixels[offset + 1] + adjustment));
               pixels[offset + 2] = Math.max(0, Math.min(255, pixels[offset + 2] + adjustment));
