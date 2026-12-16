@@ -201,17 +201,19 @@ strengthInput.addEventListener("input", () => {
 
 function updateMessageEstimate() {
   const length = messageInput.value.length;
-  const count = length + " / 32 characters";
-
-  if (length === 0) {
-    $("message-count").textContent = count;
-    return;
+  const selected = mediaFile.files[0];
+  let isImage = false;
+  try {
+    isImage = Boolean(selected) && mediaKind(selected) === "image";
+  } catch {
+    isImage = false;
   }
-
-  const packetBits = (6 + length) * 8;
-  const minimumSeconds = packetBits * 512 / 11025;
-  $("message-count").textContent =
-    count + " · about " + minimumSeconds.toFixed(1) + " seconds minimum";
+  const limit = isImage ? 12 : 32;
+  const suffix = isImage ? " · Sierpiński image limit" : "";
+  $( "message-count" ).textContent = length + " / " + limit + " characters" + suffix;
+  if (isImage && length > limit) {
+    $("message-count").textContent += " · too long";
+  }
 }
 
 messageInput.addEventListener("input", updateMessageEstimate);
@@ -269,6 +271,7 @@ mediaFile.addEventListener("change", () => {
 
   setStatus(encodeStatus, "Media file selected. Open Encode to add a watermark.");
   setStatus(detectStatus, "Media file selected. Open Decode to inspect it.");
+  updateMessageEstimate();
 });
 
 encodeButton.addEventListener("click", async () => {
@@ -351,7 +354,7 @@ encodeButton.addEventListener("click", async () => {
 
       setStatus(
         encodeStatus,
-        "Finished. " + result.blocksEmbedded + " keyed low-frequency blocks carry the watermark, with " +
+        "Finished. " + result.blocksEmbedded + " Sierpiński-triangle carriers embedded, with " +
         result.copiesPerBit + " copies per bit. Exported as " + extension.toUpperCase() + ".",
         "success"
       );
