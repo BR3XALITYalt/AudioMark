@@ -2,7 +2,7 @@ const MARKER_ROWS = 3;
 const MARKER_COLUMNS = 3;
 const RING_COUNT = 12;
 const MARKER_RADIUS_RATIO = 0.09;
-const MARKER_STRENGTH = 1.10;
+const MARKER_STRENGTH = 1.60;
 const GRID_X = [0.14, 0.50, 0.86];
 const GRID_Y = [0.12, 0.50, 0.88];
 
@@ -223,7 +223,25 @@ function scoreMarkerAt(luma, width, centerX, centerY, rings, code) {
   return { score, correlation };
 }
 
-function addTopCandidate(list, candidate, limit = 24) {
+function addTopCandidate(list, candidate, limit = 32) {
+  const quality = candidate.score * candidate.correlation;
+
+  // Keep spatially separated peaks. A global top-N list tends to fill with
+  // strong natural image features and can discard a real, quieter marker.
+  for (let i = 0; i < list.length; i++) {
+    const existing = list[i];
+    const separation = Math.max(
+      5,
+      Math.min(candidate.radius, existing.radius) * 0.65
+    );
+    if (Math.hypot(candidate.x - existing.x, candidate.y - existing.y) < separation) {
+      const existingQuality = existing.score * existing.correlation;
+      if (quality > existingQuality) list[i] = candidate;
+      list.sort((a, b) => (b.score * b.correlation) - (a.score * a.correlation));
+      return;
+    }
+  }
+
   list.push(candidate);
   list.sort((a, b) => (b.score * b.correlation) - (a.score * a.correlation));
   if (list.length > limit) list.length = limit;
@@ -303,7 +321,7 @@ function scanMarkerCandidates(luma, width, height, codes) {
   }
 
   return candidates.map((list, markerId) => {
-    const coarse = pruneCandidates(list, 10);
+    const coarse = pruneCandidates(list, 16);
     const refined = [];
 
     for (const candidate of coarse) {
@@ -324,7 +342,7 @@ function scanMarkerCandidates(luma, width, height, codes) {
       }
     }
 
-    return pruneCandidates(refined, 8);
+    return pruneCandidates(refined, 10);
   });
 }
 
@@ -423,7 +441,7 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
               if (scale < 0.30 || scale > 3.5) continue;
 
               const expectedRadius = Math.max(8, Math.round(Math.min(inferredWidth, inferredHeight) * MARKER_RADIUS_RATIO)) * scale;
-              const tolerance = Math.max(3, expectedRadius * 0.22);
+              const tolerance = Math.max(4, expectedRadius * 0.55);
               const inliers = [];
               for (const markerId of ids) {
                 const point = predict(transform, markerId);
