@@ -2,7 +2,7 @@ const MARKER_ROWS = 3;
 const MARKER_COLUMNS = 3;
 const RING_COUNT = 16;
 const MARKER_RADIUS_RATIO = 0.12;
-const MARKER_STRENGTH = 1.15;
+const MARKER_STRENGTH = 1.00;
 const GRID_X = [0.14, 0.50, 0.86];
 const GRID_Y = [0.12, 0.50, 0.88];
 
@@ -471,9 +471,15 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
               ) / (normX * normY);
               if (orthogonality > 0.28) continue;
 
-              const inferredWidth = aspect <= 1 ? Math.floor(512 * aspect) : 512;
-              const inferredHeight = aspect <= 1 ? 512 : Math.floor(512 / aspect);
-              if (inferredWidth < 224 || inferredHeight < 224) continue;
+              // Marker centers are quantized to whole canonical pixels.
+              // Snap inferred dimensions to the nearest valid pixel count and
+              // clamp the minimum to the encoder's 224px carrier requirement.
+              const inferredWidth = aspect <= 1
+                ? Math.max(224, Math.round(512 * aspect))
+                : 512;
+              const inferredHeight = aspect <= 1
+                ? 512
+                : Math.max(224, Math.round(512 / aspect));
 
               const scaleX = normX / inferredWidth;
               const scaleY = normY / inferredHeight;
