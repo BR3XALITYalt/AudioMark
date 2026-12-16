@@ -66,7 +66,7 @@ function validateImage(pixels, width, height) {
   }
   if (!Number.isInteger(width) || !Number.isInteger(height) ||
       width < GRID_SIZE * 7 || height < GRID_SIZE * 7) {
-    throw new Error("The image must be at least 224 × 224 pixels for the Sierpiński carrier layout.");
+    throw new Error("The image is too small for the Sierpiński carrier layout; minimum dimensions are 224 × 224 pixels.");
   }
 }
 
