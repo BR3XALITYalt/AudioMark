@@ -51,7 +51,7 @@ The packet is repeated in fixed-duration blocks. Shorter messages produce shorte
 - The detector searches supported packet lengths, but expects the file to start at the original beginning. Offset/crop synchronization is future work.
 - Short audio may not contain a complete packet. Packet duration depends on message length: (6 + message characters) × 8 bits × 512 chips ÷ 11,025 chips/second. For example, a 10-character message needs about 5.9 seconds per packet. A 12-second clip can carry two complete copies.
 - Acoustic speaker-to-microphone recovery is not implemented or claimed.
-- The default embedding strength is 0.030, with a maximum addition RMS of 0.004. The watermark strength is a quality/robustness trade-off. Listen to the output and test the exact distribution pipeline before relying on it.
+- The default embedding strength is 0.120, with a maximum addition RMS of 0.004. The watermark strength is a quality/robustness trade-off. Listen to the output and test the exact distribution pipeline before relying on it.
 
 ## Roadmap
 
