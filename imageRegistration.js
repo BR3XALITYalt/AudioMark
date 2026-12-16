@@ -310,7 +310,7 @@ function scanMarkerCandidates(luma, width, height, codes) {
           }
           const score = dot / RING_COUNT;
           const correlation = dot / denominator;
-          if (score > 0.08 && correlation > 0.22) {
+          if (score > 0 && correlation > 0) {
             addTopCandidate(candidates[markerId], {
               x, y, radius, score, correlation
             });
@@ -334,7 +334,7 @@ function scanMarkerCandidates(luma, width, height, codes) {
             const y = candidate.y + dy;
             if (x < radius || y < radius || x >= width - radius || y >= height - radius) continue;
             const result = scoreMarkerAt(luma, width, x, y, rings, codes[markerId]);
-            if (result.score > 0.08 && result.correlation > 0.22) {
+            if (result.score > 0 && result.correlation > 0) {
               refined.push({ x, y, radius, ...result });
             }
           }
