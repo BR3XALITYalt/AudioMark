@@ -10,8 +10,8 @@ if (!globalThis.crypto?.subtle) {
 }
 
 const SAMPLE_RATE = 44100;
-const CHIPS_PER_BIT = 384;
-const BLOCK_SECONDS = CHIPS_PER_BIT / 11025;
+const CHIPS_PER_BIT = 512;
+const BLOCK_SECONDS = CHIPS_PER_BIT / 15000;
 
 function makeFixture(durationSeconds) {
   const frameCount = Math.floor(SAMPLE_RATE * durationSeconds);
