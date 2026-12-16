@@ -3,7 +3,7 @@ const MARKER_COLUMNS = 3;
 const MARKER_GRID_SIZE = 16;
 const MARKER_CHIP_SIZE = 2;
 const MARKER_RADIUS = MARKER_GRID_SIZE * MARKER_CHIP_SIZE / 2;
-const MARKER_STRENGTH = 1.00;
+const MARKER_STRENGTH = 2.40;
 const GRID_X = [0.14, 0.50, 0.86];
 const GRID_Y = [0.12, 0.50, 0.88];
 
@@ -28,60 +28,33 @@ async function createMarkerCodes(key) {
   const codes = [];
   for (let markerId = 0; markerId < MARKER_ROWS * MARKER_COLUMNS; markerId++) {
     const material = new TextEncoder().encode(
-      key + "\\u0000AudioMark-invisible-registration-v6:" + markerId
+      key + "\\u0000AudioMark-invisible-registration-v5:" + markerId
     );
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", material));
     const random = makeRandom(digest);
-    const code = new Int8Array(MARKER_GRID_SIZE * MARKER_GRID_SIZE);
-    let positive = 0;
-    for (let i = 0; i < code.length; i++) {
-      code[i] = (random.next() & 1) === 0 ? -1 : 1;
-      positive += code[i] > 0 ? 1 : 0;
+    const base = new Int8Array(8 * 8);
+
+    // Make each keyed patch invariant under horizontal/vertical reflection
+    // and quarter-turn rotation while retaining a noise-like 2D code.
+    for (let row = 0; row < 8; row++) {
+      for (let column = row; column < 8; column++) {
+        const value = (random.next() & 1) === 0 ? -1 : 1;
+        base[row * 8 + column] = value;
+        base[column * 8 + row] = value;
+      }
     }
-    if (positive === 0 || positive === code.length) {
-      code[0] = 1;
+
+    const code = new Int8Array(MARKER_GRID_SIZE * MARKER_GRID_SIZE);
+    for (let row = 0; row < MARKER_GRID_SIZE; row++) {
+      for (let column = 0; column < MARKER_GRID_SIZE; column++) {
+        const baseRow = Math.min(row, MARKER_GRID_SIZE - 1 - row);
+        const baseColumn = Math.min(column, MARKER_GRID_SIZE - 1 - column);
+        code[row * MARKER_GRID_SIZE + column] = base[baseRow * 8 + baseColumn];
+      }
     }
     codes.push(code);
   }
   return codes;
-}
-
-function transformMarkerCode(code, rotation, mirrored) {
-  const size = MARKER_GRID_SIZE;
-  const output = new Int8Array(code.length);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      let sx = x;
-      let sy = y;
-      if (mirrored) sx = size - 1 - sx;
-
-      if (rotation === 90) {
-        [sx, sy] = [sy, size - 1 - sx];
-      } else if (rotation === 180) {
-        sx = size - 1 - sx;
-        sy = size - 1 - sy;
-      } else if (rotation === 270) {
-        [sx, sy] = [size - 1 - sy, sx];
-      }
-
-      output[y * size + x] = code[sy * size + sx];
-    }
-  }
-  return output;
-}
-
-function createMarkerVariants(codes) {
-  const variants = [];
-  for (let rotation = 0; rotation < 360; rotation += 90) {
-    for (const mirrored of [false, true]) {
-      variants.push({
-        rotation,
-        mirrored,
-        codes: codes.map(code => transformMarkerCode(code, rotation, mirrored))
-      });
-    }
-  }
-  return variants;
 }
 
 function canonicalSize(width, height) {
@@ -315,8 +288,7 @@ function pruneCandidates(candidates, limit = 4) {
 }
 
 function scanMarkerCandidates(luma, width, height, codes) {
-  const variants = createMarkerVariants(codes);
-  const candidates = variants.map(() => Array.from({ length: codes.length }, () => []));
+  const candidates = Array.from({ length: codes.length }, () => []);
   const chipSizes = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5];
   const step = 2;
 
@@ -326,20 +298,48 @@ function scanMarkerCandidates(luma, width, height, codes) {
 
     for (let centerY = margin; centerY < height - margin; centerY += step) {
       for (let centerX = margin; centerX < width - margin; centerX += step) {
-        for (let orientation = 0; orientation < variants.length; orientation++) {
-          const variant = variants[orientation];
-          for (let markerId = 0; markerId < codes.length; markerId++) {
+        for (let markerId = 0; markerId < codes.length; markerId++) {
+          const result = scorePatchAt(
+            luma, width, height, centerX, centerY,
+            chipSize, codes[markerId], true
+          );
+          if (result.score > 0.04 && result.correlation > 0.06) {
+            addTopCandidate(candidates[markerId], {
+              x: centerX,
+              y: centerY,
+              radius,
+              chipSize,
+              score: result.score,
+              correlation: result.correlation
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return candidates.map((list, markerId) => {
+    const coarse = pruneCandidates(list, 36);
+    const refined = [];
+
+    for (const candidate of coarse) {
+      for (const chipSize of [
+        Math.max(0.8, candidate.chipSize - 0.15),
+        candidate.chipSize,
+        Math.min(3.0, candidate.chipSize + 0.15)
+      ]) {
+        const radius = MARKER_GRID_SIZE * chipSize / 2;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const x = candidate.x + dx;
+            const y = candidate.y + dy;
             const result = scorePatchAt(
-              luma, width, height, centerX, centerY,
-              chipSize, variant.codes[markerId], true
+              luma, width, height, x, y,
+              chipSize, codes[markerId], false
             );
-            if (result.score > 0.04 && result.correlation > 0.14) {
-              addTopCandidate(candidates[orientation][markerId], {
-                x: centerX,
-                y: centerY,
-                radius,
-                chipSize,
-                orientation,
+            if (result.score > 0.08 && result.correlation > 0.08) {
+              refined.push({
+                x, y, radius, chipSize,
                 score: result.score,
                 correlation: result.correlation
               });
@@ -348,42 +348,9 @@ function scanMarkerCandidates(luma, width, height, codes) {
         }
       }
     }
-  }
 
-  return candidates.map((orientationSets, orientation) =>
-    orientationSets.map((list, markerId) => {
-      const coarse = pruneCandidates(list, 30);
-      const refined = [];
-
-      for (const candidate of coarse) {
-        for (const chipSize of [
-          Math.max(0.8, candidate.chipSize - 0.15),
-          candidate.chipSize,
-          Math.min(3.0, candidate.chipSize + 0.15)
-        ]) {
-          const radius = MARKER_GRID_SIZE * chipSize / 2;
-          for (let dy = -1; dy <= 1; dy++) {
-            for (let dx = -1; dx <= 1; dx++) {
-              const x = candidate.x + dx;
-              const y = candidate.y + dy;
-              const result = scorePatchAt(
-                luma, width, height, x, y,
-                chipSize, variants[orientation].codes[markerId], false
-              );
-              if (result.score > 0.08 && result.correlation > 0.20) {
-                refined.push({
-                  x, y, radius, chipSize, orientation,
-                  score: result.score,
-                  correlation: result.correlation
-                });
-              }
-            }
-          }
-        }
-      }
-      return pruneCandidates(refined, 32);
-    })
-  );
+    return pruneCandidates(refined, 40);
+  });
 }
 
 function solve3(matrix, values) {
@@ -456,13 +423,11 @@ function predict(transform, markerId) {
 
 function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
   let best = null;
-  for (let orientation = 0; orientation < 8; orientation++) {
-    const sets = candidateSets[orientation];
-    const ids = sets
-      .map((list, id) => list.length ? id : -1)
-      .filter(id => id >= 0);
+  const ids = candidateSets
+    .map((list, id) => list.length ? id : -1)
+    .filter(id => id >= 0);
 
-    if (ids.length < 3) continue;
+  if (ids.length < 3) return null;
 
   const triplets = [];
   for (let i = 0; i < ids.length - 2; i++) {
@@ -486,9 +451,9 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
   triplets.sort((a, b) => b.area - a.area);
   for (const triplet of triplets.slice(0, 84)) {
         const selectedIds = triplet.ids;
-        const first = sets[selectedIds[0]].slice(0, 16);
-        const second = sets[selectedIds[1]].slice(0, 16);
-        const third = sets[selectedIds[2]].slice(0, 16);
+        const first = candidateSets[selectedIds[0]].slice(0, 24);
+        const second = candidateSets[selectedIds[1]].slice(0, 24);
+        const third = candidateSets[selectedIds[2]].slice(0, 24);
 
         for (const a of first) {
           for (const b of second) {
@@ -537,7 +502,7 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
                 const point = predict(transform, markerId);
                 let nearest = null;
                 let nearestDistance = Infinity;
-                for (const candidate of sets[markerId]) {
+                for (const candidate of candidateSets[markerId]) {
                   const distance = Math.hypot(candidate.x - point.x, candidate.y - point.y);
                   if (distance < nearestDistance) {
                     nearestDistance = distance;
@@ -578,7 +543,6 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
 
               if (!best || rank > best.rank) {
                 best = {
-                  orientation,
                   ...refined,
                   width: inferredWidth,
                   height: inferredHeight,
@@ -593,7 +557,6 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
             }
           }
         }
-  }
   }
 
   return best;
@@ -651,7 +614,6 @@ export async function registerImageFromSyncMarkers({ pixels, width, height, key 
     rotationDegrees: transform.rotationDegrees,
     scale: transform.scale,
     mirrored: transform.mirrored,
-    markerOrientation: transform.orientation,
     markersUsed: transform.markersUsed,
     residual: transform.residual,
     position: { x: transform.tx, y: transform.ty }
@@ -665,7 +627,6 @@ export async function debugImageRegistration({ pixels, width, height, key }) {
   const codes = await createMarkerCodes(key);
   const candidateSets = scanMarkerCandidates(luma, size.width, size.height, codes);
   const transform = fitRegisteredTransform(candidateSets, size.width, size.height);
-  const normalCandidates = candidateSets[0];
   const markerGridScores = [];
 
   for (let markerId = 0; markerId < codes.length; markerId++) {
@@ -692,7 +653,7 @@ export async function debugImageRegistration({ pixels, width, height, key }) {
   return {
     size,
     markerGridScores,
-    candidates: normalCandidates.map(list => list.slice(0, 40).map(candidate => ({
+    candidates: candidateSets.map(list => list.slice(0, 40).map(candidate => ({
       x: candidate.x,
       y: candidate.y,
       radius: candidate.radius,
@@ -706,7 +667,6 @@ export async function debugImageRegistration({ pixels, width, height, key }) {
       scale: transform.scale,
       rotationDegrees: transform.rotationDegrees,
       mirrored: transform.mirrored,
-      markerOrientation: transform.orientation,
       markersUsed: transform.markersUsed,
       residual: transform.residual,
       rank: transform.rank
