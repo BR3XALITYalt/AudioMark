@@ -1,5 +1,5 @@
-const CHIPS_PER_BIT = 384;
-const CHIP_RATE = 11025;
+const CHIPS_PER_BIT = 512;
+const CHIP_RATE = 15000;
 const BLOCK_SECONDS = CHIPS_PER_BIT / CHIP_RATE;
 const MAX_MESSAGE_BYTES = 32;
 const QUIET_FLOOR = 0.0008;
@@ -244,6 +244,18 @@ function getRepeatCount(frameCount, sampleRate, packetBits) {
   return Math.floor(frameCount / (sampleRate * BLOCK_SECONDS * packetBits));
 }
 
+function getCarrier(cache, seedWords, bitPosition, length, sampleRate, detector) {
+  const cacheKey = bitPosition + ":" + length + ":" + (detector ? "d" : "e");
+  let carrier = cache.get(cacheKey);
+
+  if (!carrier) {
+    carrier = makeCarrier(seedWords, bitPosition, length, sampleRate, detector);
+    cache.set(cacheKey, carrier);
+  }
+
+  return carrier;
+}
+
 export async function embedWatermark({
   channels,
   sampleRate,
@@ -274,6 +286,7 @@ export async function embedWatermark({
   const seedWords = await deriveKeyWords(key);
   const output = channels.map(channel => new Float32Array(channel));
   const totalBlocks = repeats * packetBits;
+  const carrierCache = new Map();
 
   let peak = 0;
   for (const channel of channels) {
@@ -297,7 +310,9 @@ export async function embedWatermark({
 
     if (bandRms >= QUIET_FLOOR) {
       const bitPosition = block % packetBits;
-      const carrier = makeCarrier(seedWords, block, length, sampleRate, false);
+      const carrier = getCarrier(
+        carrierCache, seedWords, bitPosition, length, sampleRate, false
+      );
       const bitSign = bits[bitPosition] ? 1 : -1;
       const gain = Math.min(bandRms * strength, MAX_ADDITION_RMS);
 
@@ -361,67 +376,60 @@ export async function detectWatermark({
   const frameCount = channels[0].length;
   const availableBlocks = Math.floor(frameCount / (sampleRate * BLOCK_SECONDS));
   const seedWords = await deriveKeyWords(key);
+  const carrierCache = new Map();
 
-  // Filter and correlate each audio block once. The keyed carrier is based on
-  // the absolute block index, so it is independent of candidate packet length.
-  const blockScores = new Float64Array(availableBlocks);
-  const blockValid = new Uint8Array(availableBlocks);
-
-  for (let block = 0; block < availableBlocks; block++) {
-    const { start, length } = blockBounds(block, sampleRate);
-    const mono = makeMonoBlock(channels, start, length);
-    const band = filterBand(mono, sampleRate);
-
-    let signalEnergy = 0;
-    for (let i = 0; i < band.length; i++) {
-      signalEnergy += band[i] * band[i];
-    }
-
-    if (signalEnergy > QUIET_FLOOR * QUIET_FLOOR * length) {
-      const reference = makeCarrier(seedWords, block, length, sampleRate, true);
-
-      let dot = 0;
-      let referenceEnergy = 0;
-
-      for (let i = 0; i < length; i++) {
-        dot += band[i] * reference[i];
-        referenceEnergy += reference[i] * reference[i];
-      }
-
-      blockScores[block] = dot / Math.sqrt(
-        Math.max(1e-20, signalEnergy * referenceEnergy)
-      );
-      blockValid[block] = 1;
-    }
-
-    if (block % 32 === 0 || block === availableBlocks - 1) {
-      onProgress(availableBlocks ? ((block + 1) / availableBlocks) * 0.5 : 0.5);
-      await new Promise(resolve => setTimeout(resolve, 0));
-    }
-  }
-
-  // Try each supported message length, longest first. Ignore the incomplete
-  // tail because the encoder writes only complete packet copies.
+  // Try each supported message length, longest first. The length is stored
+  // in the packet header and determines where each packet copy repeats.
   for (let messageLength = MAX_MESSAGE_BYTES; messageLength >= 1; messageLength--) {
     const packetBytes = 8 + messageLength;
     const packetBits = packetBytes * 8;
     const repeats = Math.floor(availableBlocks / packetBits);
+
+    if (repeats < 1) continue;
+
     const totalBlocks = repeats * packetBits;
-
-    if (repeats < 1) {
-      onProgress(0.5 + ((MAX_MESSAGE_BYTES - messageLength + 1) / MAX_MESSAGE_BYTES) * 0.5);
-      continue;
-    }
-
     const sums = new Float64Array(packetBits);
     const counts = new Uint32Array(packetBits);
 
     for (let block = 0; block < totalBlocks; block++) {
-      if (!blockValid[block]) continue;
+      const { start, length } = blockBounds(block, sampleRate);
+      const mono = makeMonoBlock(channels, start, length);
+      const band = filterBand(mono, sampleRate);
+
+      let signalEnergy = 0;
+      for (let i = 0; i < band.length; i++) {
+        signalEnergy += band[i] * band[i];
+      }
 
       const bitPosition = block % packetBits;
-      sums[bitPosition] += blockScores[block];
-      counts[bitPosition]++;
+      if (signalEnergy > QUIET_FLOOR * QUIET_FLOOR * length) {
+        const reference = getCarrier(
+          carrierCache, seedWords, bitPosition, length, sampleRate, true
+        );
+
+        let dot = 0;
+        let referenceEnergy = 0;
+
+        for (let i = 0; i < length; i++) {
+          dot += band[i] * reference[i];
+          referenceEnergy += reference[i] * reference[i];
+        }
+
+        const score = dot / Math.sqrt(
+          Math.max(1e-20, signalEnergy * referenceEnergy)
+        );
+
+        sums[bitPosition] += score;
+        counts[bitPosition]++;
+      }
+
+      if (block % 32 === 0 || block === totalBlocks - 1) {
+        const localProgress = (block + 1) / totalBlocks;
+        const candidateProgress =
+          (MAX_MESSAGE_BYTES - messageLength + localProgress) / MAX_MESSAGE_BYTES;
+        onProgress(candidateProgress);
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
     }
 
     const packet = new Uint8Array(packetBytes);
@@ -443,7 +451,6 @@ export async function detectWatermark({
       }
     }
     if (!syncMatches || packet[4] !== VERSION || packet[5] !== messageLength) {
-      onProgress(0.5 + ((MAX_MESSAGE_BYTES - messageLength + 1) / MAX_MESSAGE_BYTES) * 0.5);
       continue;
     }
 
@@ -451,10 +458,7 @@ export async function detectWatermark({
     const storedCrc = (packet[6 + messageLength] << 8) |
       packet[7 + messageLength];
 
-    if (crc16(body) !== storedCrc) {
-      onProgress(0.5 + ((MAX_MESSAGE_BYTES - messageLength + 1) / MAX_MESSAGE_BYTES) * 0.5);
-      continue;
-    }
+    if (crc16(body) !== storedCrc) continue;
 
     let message = "";
     let validAscii = true;
@@ -468,10 +472,7 @@ export async function detectWatermark({
       message += String.fromCharCode(code);
     }
 
-    if (!validAscii) {
-      onProgress(0.5 + ((MAX_MESSAGE_BYTES - messageLength + 1) / MAX_MESSAGE_BYTES) * 0.5);
-      continue;
-    }
+    if (!validAscii) continue;
 
     onProgress(1);
     return {
