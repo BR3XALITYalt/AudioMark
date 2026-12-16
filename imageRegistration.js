@@ -28,21 +28,29 @@ async function createMarkerCodes(key) {
   const codes = [];
   for (let markerId = 0; markerId < MARKER_ROWS * MARKER_COLUMNS; markerId++) {
     const material = new TextEncoder().encode(
-      key + "\\u0000AudioMark-invisible-registration-v4:" + markerId
+      key + "\\u0000AudioMark-invisible-registration-v5:" + markerId
     );
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", material));
     const random = makeRandom(digest);
-    const order = Array.from({ length: MARKER_GRID_SIZE * MARKER_GRID_SIZE },
-      (_, index) => index);
+    const base = new Int8Array(8 * 8);
 
-    for (let i = order.length - 1; i > 0; i--) {
-      const j = random.next() % (i + 1);
-      [order[i], order[j]] = [order[j], order[i]];
+    // Make each keyed patch invariant under horizontal/vertical reflection
+    // and quarter-turn rotation while retaining a noise-like 2D code.
+    for (let row = 0; row < 8; row++) {
+      for (let column = row; column < 8; column++) {
+        const value = (random.next() & 1) === 0 ? -1 : 1;
+        base[row * 8 + column] = value;
+        base[column * 8 + row] = value;
+      }
     }
 
-    const code = new Int8Array(order.length);
-    for (let i = 0; i < order.length; i++) {
-      code[order[i]] = i < order.length / 2 ? -1 : 1;
+    const code = new Int8Array(MARKER_GRID_SIZE * MARKER_GRID_SIZE);
+    for (let row = 0; row < MARKER_GRID_SIZE; row++) {
+      for (let column = 0; column < MARKER_GRID_SIZE; column++) {
+        const baseRow = Math.min(row, MARKER_GRID_SIZE - 1 - row);
+        const baseColumn = Math.min(column, MARKER_GRID_SIZE - 1 - column);
+        code[row * MARKER_GRID_SIZE + column] = base[baseRow * 8 + baseColumn];
+      }
     }
     codes.push(code);
   }
@@ -182,37 +190,28 @@ function buildCanonicalLuma(pixels, width, height, gridWidth, gridHeight) {
   return luma;
 }
 
-function buildIntegralImage(values, width, height) {
-  const stride = width + 1;
-  const integral = new Float64Array(stride * (height + 1));
-  for (let y = 1; y <= height; y++) {
-    let rowSum = 0;
-    const sourceOffset = (y - 1) * width;
-    const targetOffset = y * stride;
-    const previousOffset = (y - 1) * stride;
-    for (let x = 1; x <= width; x++) {
-      rowSum += values[sourceOffset + x - 1];
-      integral[targetOffset + x] = integral[previousOffset + x] + rowSum;
-    }
-  }
-  return integral;
+function sampleLuma(values, width, height, x, y) {
+  if (x < 0 || y < 0 || x > width - 1 || y > height - 1) return 0;
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const x1 = Math.min(width - 1, x0 + 1);
+  const y1 = Math.min(height - 1, y0 + 1);
+  const fx = x - x0;
+  const fy = y - y0;
+  const top = values[y0 * width + x0] * (1 - fx) + values[y0 * width + x1] * fx;
+  const bottom = values[y1 * width + x0] * (1 - fx) + values[y1 * width + x1] * fx;
+  return top * (1 - fy) + bottom * fy;
 }
 
-function rectangleSum(integral, stride, x0, y0, x1, y1) {
-  return integral[y1 * stride + x1] - integral[y0 * stride + x1] -
-    integral[y1 * stride + x0] + integral[y0 * stride + x0];
-}
-
-function scorePatchAt(integral, width, height, centerX, centerY, chipSize, code, coarse = false) {
+function scorePatchAt(luma, width, height, centerX, centerY, chipSize, code, coarse = false) {
   const chipsPerAxis = MARKER_GRID_SIZE;
   const patchSide = chipsPerAxis * chipSize;
-  const left = centerX - patchSide / 2;
-  const top = centerY - patchSide / 2;
-  if (left < 0 || top < 0 || left + patchSide > width || top + patchSide > height) {
+  const radius = patchSide / 2;
+  if (centerX - radius < 0 || centerY - radius < 0 ||
+      centerX + radius > width || centerY + radius > height) {
     return { score: 0, correlation: 0 };
   }
 
-  const stride = width + 1;
   const sampleStep = coarse ? 2 : 1;
   const values = [];
   const signs = [];
@@ -222,20 +221,17 @@ function scorePatchAt(integral, width, height, centerX, centerY, chipSize, code,
 
   for (let row = 0; row < chipsPerAxis; row += sampleStep) {
     for (let column = 0; column < chipsPerAxis; column += sampleStep) {
-      const x0 = left + column * chipSize;
-      const y0 = top + row * chipSize;
-      const x1 = x0 + chipSize;
-      const y1 = y0 + chipSize;
-      const average = rectangleSum(integral, stride, x0, y0, x1, y1) /
-        (chipSize * chipSize);
+      const x = centerX + (column - (chipsPerAxis - 1) / 2) * chipSize;
+      const y = centerY + (row - (chipsPerAxis - 1) / 2) * chipSize;
+      const value = sampleLuma(luma, width, height, x, y);
       const u = (2 * column / (chipsPerAxis - 1)) - 1;
       const v = (2 * row / (chipsPerAxis - 1)) - 1;
       const basis = [1, u, v];
-      values.push(average);
+      values.push(value);
       signs.push(code[row * chipsPerAxis + column]);
       coordinates.push(basis);
       for (let i = 0; i < 3; i++) {
-        rhs[i] += basis[i] * average;
+        rhs[i] += basis[i] * value;
         for (let j = 0; j < 3; j++) normal[i][j] += basis[i] * basis[j];
       }
     }
@@ -292,9 +288,8 @@ function pruneCandidates(candidates, limit = 4) {
 }
 
 function scanMarkerCandidates(luma, width, height, codes) {
-  const integral = buildIntegralImage(luma, width, height);
   const candidates = Array.from({ length: codes.length }, () => []);
-  const chipSizes = [1, 2, 3];
+  const chipSizes = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5];
   const step = 2;
 
   for (const chipSize of chipSizes) {
@@ -305,10 +300,10 @@ function scanMarkerCandidates(luma, width, height, codes) {
       for (let centerX = margin; centerX < width - margin; centerX += step) {
         for (let markerId = 0; markerId < codes.length; markerId++) {
           const result = scorePatchAt(
-            integral, width, height, centerX, centerY,
+            luma, width, height, centerX, centerY,
             chipSize, codes[markerId], true
           );
-          if (result.score > 0.04 && result.correlation > 0.18) {
+          if (result.score > 0.04 && result.correlation > 0.14) {
             addTopCandidate(candidates[markerId], {
               x: centerX,
               y: centerY,
@@ -324,22 +319,25 @@ function scanMarkerCandidates(luma, width, height, codes) {
   }
 
   return candidates.map((list, markerId) => {
-    const coarse = pruneCandidates(list, 32);
+    const coarse = pruneCandidates(list, 36);
     const refined = [];
 
     for (const candidate of coarse) {
-      for (let chipSize = Math.max(1, candidate.chipSize - 1);
-           chipSize <= Math.min(4, candidate.chipSize + 1); chipSize++) {
+      for (const chipSize of [
+        Math.max(0.8, candidate.chipSize - 0.15),
+        candidate.chipSize,
+        Math.min(3.0, candidate.chipSize + 0.15)
+      ]) {
         const radius = MARKER_GRID_SIZE * chipSize / 2;
-        for (let dy = -2; dy <= 2; dy++) {
-          for (let dx = -2; dx <= 2; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
             const x = candidate.x + dx;
             const y = candidate.y + dy;
             const result = scorePatchAt(
-              integral, width, height, x, y,
+              luma, width, height, x, y,
               chipSize, codes[markerId], false
             );
-            if (result.score > 0.08 && result.correlation > 0.22) {
+            if (result.score > 0.08 && result.correlation > 0.20) {
               refined.push({
                 x, y, radius, chipSize,
                 score: result.score,
