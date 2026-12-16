@@ -92,7 +92,7 @@ function updateMessageEstimate() {
   }
 
   const packetBits = (8 + length) * 8;
-  const minimumSeconds = packetBits * 384 / 11025;
+  const minimumSeconds = packetBits * 512 / 15000;
   $("message-count").textContent =
     count + " · about " + minimumSeconds.toFixed(1) + " seconds minimum";
 }
