@@ -620,8 +620,25 @@ export async function debugImageRegistration({ pixels, width, height, key }) {
   const codes = await createMarkerCodes(key);
   const candidateSets = scanMarkerCandidates(luma, size.width, size.height, codes);
   const transform = fitRegisteredTransform(candidateSets, size.width, size.height);
+  const expectedRadius = Math.max(8, Math.round(Math.min(size.width, size.height) * MARKER_RADIUS_RATIO));
+  const expectedMarkers = [];
+  for (let row = 0; row < MARKER_ROWS; row++) {
+    for (let column = 0; column < MARKER_COLUMNS; column++) {
+      const id = row * MARKER_COLUMNS + column;
+      const x = Math.round(GRID_X[column] * (size.width - 1));
+      const y = Math.round(GRID_Y[row] * (size.height - 1));
+      const rings = makeRingOffsets(expectedRadius, size.width);
+      const score = scoreMarkerAt(luma, size.width, x, y, rings, codes[id]);
+      expectedMarkers.push({
+        id, x, y, radius: expectedRadius,
+        score: Number(score.score.toFixed(3)),
+        correlation: Number(score.correlation.toFixed(3))
+      });
+    }
+  }
   return {
     size,
+    expectedMarkers,
     candidates: candidateSets.map(list => list.slice(0, 12).map(candidate => ({
       x: candidate.x,
       y: candidate.y,
