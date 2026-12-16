@@ -448,258 +448,73 @@ async function decodeRegion(pixels, width, height, originX, originY, regionWidth
   };
 }
 
-
-const SYNC_GRID_SIZE = 12;
-const SYNC_STRENGTH = 0.90;
-const SYNC_MARKER_CENTERS = [
-  [0.16, 0.16],
-  [0.84, 0.16],
-  [0.16, 0.84],
-  [0.84, 0.84],
-  [0.50, 0.50]
-];
-
-async function createSyncMarkerCodes(key, cache) {
-  if (!cache.has(key)) {
-    cache.set(key, (async () => {
-      const markers = [];
-      for (let id = 0; id < SYNC_MARKER_CENTERS.length; id++) {
-        const material = new TextEncoder().encode(
-          key + "\\u0000AudioMark-Sync-Constellation-v5:" + id
-        );
-        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", material));
-        const random = makeRandom(digest);
-        const code = new Int8Array(SYNC_GRID_SIZE * SYNC_GRID_SIZE);
-        for (let i = 0; i < code.length; i++) {
-          code[i] = (random.next() & 1) === 0 ? -1 : 1;
-        }
-        markers.push({
-          id,
-          center: SYNC_MARKER_CENTERS[id],
-          code
-        });
-      }
-      return markers;
-    })());
-  }
-  return cache.get(key);
-}
-
-function getSyncMarkerGeometry(gridWidth, gridHeight, center) {
-  const chipSize = Math.max(2, Math.round(Math.min(gridWidth, gridHeight) / 75));
-  const side = chipSize * SYNC_GRID_SIZE;
-  const centerX = Math.round(center[0] * gridWidth);
-  const centerY = Math.round(center[1] * gridHeight);
-  const left = Math.max(0, Math.min(gridWidth - side, Math.round(centerX - side / 2)));
-  const top = Math.max(0, Math.min(gridHeight - side, Math.round(centerY - side / 2)));
-  return { left, top, chipSize };
-}
-
-function applySyncMarkers(output, width, height, gridWidth, gridHeight, markers) {
-  for (const marker of markers) {
-    const geometry = getSyncMarkerGeometry(gridWidth, gridHeight, marker.center);
-    for (let row = 0; row < SYNC_GRID_SIZE; row++) {
-      for (let column = 0; column < SYNC_GRID_SIZE; column++) {
-        const code = marker.code[row * SYNC_GRID_SIZE + column];
-        applyBlock(
-          output, width, height, gridWidth, gridHeight,
-          0, 0, width, height,
-          geometry.left + column * geometry.chipSize,
-          geometry.top + row * geometry.chipSize,
-          geometry.chipSize,
-          code * SYNC_STRENGTH
-        );
-      }
-    }
-  }
-}
-
-function scoreSyncMarkers(pixels, width, height, originX, originY, regionWidth, regionHeight, markers) {
-  const grid = getCanonicalSize(regionWidth, regionHeight);
-  const luma = buildCanonicalLuma(
-    pixels, width, height, grid.width, grid.height,
-    originX, originY, regionWidth, regionHeight
-  );
-  const integral = buildIntegralImage(luma, grid.width, grid.height);
-  const scores = [];
-
-  for (const marker of markers) {
-    const geometry = getSyncMarkerGeometry(grid.width, grid.height, marker.center);
-    let correlation = 0;
-    for (let row = 0; row < SYNC_GRID_SIZE; row++) {
-      for (let column = 0; column < SYNC_GRID_SIZE; column++) {
-        const index = row * SYNC_GRID_SIZE + column;
-        const x = geometry.left + column * geometry.chipSize;
-        const y = geometry.top + row * geometry.chipSize;
-        const residual = localResidual(
-          integral, grid.width, grid.height,
-          x, y, geometry.chipSize
-        );
-        correlation += residual * marker.code[index];
-      }
-    }
-    scores.push(correlation / marker.code.length);
-  }
-
-  const positive = scores.filter(score => score >= 0.16);
-  const mean = positive.length
-    ? positive.reduce((sum, score) => sum + score, 0) / positive.length
-    : 0;
-
-  return {
-    detected: positive.length >= 3 && mean >= 0.20,
-    score: mean,
-    markersMatched: positive.length,
-    markerScores: scores
-  };
-}
-
-function transformImage(pixels, width, height, rotation, mirror) {
-  if (rotation === 0 && !mirror) return { pixels, width, height };
-
-  const swap = rotation === 90 || rotation === 270;
-  const outputWidth = swap ? height : width;
-  const outputHeight = swap ? width : height;
-  const output = new Uint8ClampedArray(outputWidth * outputHeight * 4);
-
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      let dx;
-      let dy;
-      if (rotation === 90) {
-        dx = height - 1 - y;
-        dy = x;
-      } else if (rotation === 180) {
-        dx = width - 1 - x;
-        dy = height - 1 - y;
-      } else if (rotation === 270) {
-        dx = y;
-        dy = width - 1 - x;
-      } else {
-        dx = x;
-        dy = y;
-      }
-
-      if (mirror) dx = outputWidth - 1 - dx;
-      const sourceOffset = (y * width + x) * 4;
-      const targetOffset = (dy * outputWidth + dx) * 4;
-      output[targetOffset] = pixels[sourceOffset];
-      output[targetOffset + 1] = pixels[sourceOffset + 1];
-      output[targetOffset + 2] = pixels[sourceOffset + 2];
-      output[targetOffset + 3] = pixels[sourceOffset + 3];
-    }
-  }
-
-  return { pixels: output, width: outputWidth, height: outputHeight };
-}
-
-async function decodeWithSyncMarkers(pixels, width, height, key, markerCache) {
-  const markers = await createSyncMarkerCodes(key, markerCache);
-  const rotations = [0, 90, 180, 270];
-
-  for (const rotation of rotations) {
-    for (const mirror of [false, true]) {
-      const view = transformImage(pixels, width, height, rotation, mirror);
-      const sync = scoreSyncMarkers(
-        view.pixels, view.width, view.height,
-        0, 0, view.width, view.height, markers
-      );
-      if (!sync.detected) continue;
-
-      const planSet = await getPlansForRegion(
-        key, view.width, view.height, new Map()
-      );
-      const decoded = await decodeRegion(
-        view.pixels, view.width, view.height,
-        0, 0, view.width, view.height, planSet.plans, false
-      );
-      if (decoded) {
-        return {
-          ...decoded,
-          orientation: { rotation, mirrored: mirror },
-          sync: {
-            markersMatched: sync.markersMatched,
-            score: sync.score
-          }
-        };
-      }
-    }
-  }
-  return null;
-}
-
-function extractImageRegion(pixels, width, x, y, regionWidth, regionHeight) {
-  const output = new Uint8ClampedArray(regionWidth * regionHeight * 4);
-  for (let row = 0; row < regionHeight; row++) {
-    const start = ((y + row) * width + x) * 4;
-    output.set(pixels.subarray(start, start + regionWidth * 4), row * regionWidth * 4);
-  }
-  return output;
-}
-
 async function searchScreenshotRegion(pixels, width, height, key, cache) {
-  const markers = await createSyncMarkerCodes(key, cache);
+  // Chat screenshots add borders, padding and message-bubble chrome around
+  // the preview. Their aspect ratio is therefore not the preview's ratio.
+  // Search portrait previews by their own aspect ratio, independently of the
+  // full screenshot dimensions.
   const previewAspectRatios = [
-    0.5618, 0.5625, 0.56, 0.565, 0.555, 0.57, 0.55, 0.575,
-    0.545, 0.58, 0.535, 0.59, 0.52, 0.60, 0.50, 0.625,
-    1.78, 1.75, 1.80, 1.60, 1.50, 1.33, 1.0
+    0.5618, 0.438, 0.5625, 0.56, 0.565, 0.555, 0.57, 0.55,
+    0.575, 0.545, 0.58, 0.535, 0.59, 0.52, 0.60, 0.50
   ];
   const widthFractions = [
-    0.838, 0.835, 0.84, 0.832, 0.845, 0.83, 0.85, 0.825,
-    0.855, 0.82, 0.86, 0.81, 0.87, 0.80, 0.88, 0.90, 0.75, 0.70
+    0.838, 0.705, 0.835, 0.84, 0.832, 0.845, 0.83, 0.85,
+    0.825, 0.855, 0.82, 0.86, 0.81, 0.87, 0.80, 0.88, 0.90, 0.75
   ];
-  const xOffsets = [0, 4, -4, 8, -8, 12, -12, 16, -16];
-  let candidatesChecked = 0;
-  const maxCandidates = 12000;
 
   for (const fraction of widthFractions) {
     const cropWidth = Math.round(width * fraction);
     if (cropWidth < MIN_IMAGE_DIMENSION || cropWidth > width) continue;
     const centeredX = Math.floor((width - cropWidth) / 2);
+    const xOffsets = [0, 4, -4, 8, -8, 12, -12, 16, -16];
 
     for (const aspect of previewAspectRatios) {
       const cropHeight = Math.round(cropWidth / aspect);
       if (cropHeight < MIN_IMAGE_DIMENSION || cropHeight > height) continue;
+
+      const { plans } = await getPlansForRegion(key, cropWidth, cropHeight, cache);
       const maxY = height - cropHeight;
 
+      // Bubble borders can shift the preview slightly off the screen center.
       for (const offset of xOffsets) {
         const x = centeredX + offset;
         if (x < 0 || x + cropWidth > width) continue;
 
         for (let y = 0; y <= maxY; y += 2) {
-          if (++candidatesChecked > maxCandidates) return null;
-
-          const sync = scoreSyncMarkers(
-            pixels, width, height, x, y, cropWidth, cropHeight, markers
+          const headerFound = await decodeRegion(
+            pixels, width, height, x, y, cropWidth, cropHeight,
+            plans, true
           );
-          if (!sync.detected) continue;
+          if (!headerFound) continue;
 
-          const planSet = await getPlansForRegion(key, cropWidth, cropHeight, cache);
           const decoded = await decodeRegion(
-            pixels, width, height, x, y,
-            cropWidth, cropHeight, planSet.plans, false
+            pixels, width, height, x, y, cropWidth, cropHeight,
+            plans, false
           );
           if (decoded) {
-            decoded.screenshotCrop = { x, y, width: cropWidth, height: cropHeight };
-            decoded.orientation = { rotation: 0, mirrored: false };
-            decoded.sync = {
-              markersMatched: sync.markersMatched,
-              score: sync.score
+            decoded.screenshotCrop = {
+              x, y, width: cropWidth, height: cropHeight
             };
             return decoded;
           }
+        }
 
-          // If the preview itself was rotated or reflected before capture,
-          // extract only shortlisted candidates and test the eight orientations.
-          const crop = extractImageRegion(
-            pixels, width, x, y, cropWidth, cropHeight
+        for (let y = 1; y <= maxY; y += 2) {
+          const headerFound = await decodeRegion(
+            pixels, width, height, x, y, cropWidth, cropHeight,
+            plans, true
           );
-          const transformed = await decodeWithSyncMarkers(
-            crop, cropWidth, cropHeight, key, cache
+          if (!headerFound) continue;
+
+          const decoded = await decodeRegion(
+            pixels, width, height, x, y, cropWidth, cropHeight,
+            plans, false
           );
-          if (transformed) {
-            transformed.screenshotCrop = { x, y, width: cropWidth, height: cropHeight };
-            return transformed;
+          if (decoded) {
+            decoded.screenshotCrop = {
+              x, y, width: cropWidth, height: cropHeight
+            };
+            return decoded;
           }
         }
       }
@@ -724,9 +539,6 @@ export async function embedImageWatermark({ pixels, width, height, message, key 
       plans[layerId], bits
     );
   }
-
-  const syncMarkers = await createSyncMarkerCodes(key, new Map());
-  applySyncMarkers(output, width, height, grid.width, grid.height, syncMarkers);
 
   const syncMarkers = await embedImageSyncMarkers({
     pixels: output,
@@ -765,29 +577,44 @@ export async function detectImageWatermark({ pixels, width, height, key, searchS
   if (!key || key.length < 4) throw new Error("Enter the same passphrase used during encoding.");
 
   const cache = new Map();
-  const direct = await decodeWithSyncMarkers(
-    pixels, width, height, key, cache
-  );
-  if (direct) return direct;
-
-  // Preserve direct decoding of v4 files, which predate synchronization markers.
   const directPlanSet = await getPlansForRegion(key, width, height, cache);
-  const legacyDirect = await decodeRegion(
+  const direct = await decodeRegion(
     pixels, width, height, 0, 0, width, height,
     directPlanSet.plans, false
   );
-  if (legacyDirect) {
-    legacyDirect.orientation = { rotation: 0, mirrored: false };
-    legacyDirect.sync = { markersMatched: 0, legacy: true };
-    return legacyDirect;
+  if (direct) return direct;
+
+  if (searchScreenshot) {
+    const registered = await registerImageFromSyncMarkers({
+      pixels, width, height, key
+    });
+
+    if (registered) {
+      const registeredPlanSet = await getPlansForRegion(
+        key, registered.width, registered.height, cache
+      );
+      const decoded = await decodeRegion(
+        registered.pixels,
+        registered.width,
+        registered.height,
+        0, 0, registered.width, registered.height,
+        registeredPlanSet.plans,
+        false
+      );
+
+      if (decoded) {
+        decoded.registration = {
+          rotationDegrees: registered.rotationDegrees,
+          scale: registered.scale,
+          mirrored: registered.mirrored,
+          markersUsed: registered.markersUsed,
+          residual: registered.residual,
+          position: registered.position
+        };
+        return decoded;
+      }
+    }
   }
 
-  if (searchScreenshot && height > width) {
-    const found = await searchScreenshotRegion(
-      pixels, width, height, key, cache
-    );
-    if (found) return found;
-  }
-
-  return noWatermark("No synchronized multi-scale image watermark found. The image may have been resized, rotated, mirrored, cropped, recompressed, or displayed inside a screenshot whose preview could not be registered.");
+  return noWatermark("No multi-scale image watermark found. The image may have been recompressed, resized, cropped, or displayed inside a screenshot whose image region could not be located.");
 }
