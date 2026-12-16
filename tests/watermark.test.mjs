@@ -10,7 +10,7 @@ if (!globalThis.crypto?.subtle) {
 }
 
 const SAMPLE_RATE = 44100;
-const CHIPS_PER_BIT = 256;
+const CHIPS_PER_BIT = 384;
 const BLOCK_SECONDS = CHIPS_PER_BIT / 11025;
 
 function makeFixture(durationSeconds) {
@@ -175,7 +175,7 @@ test("detects LVONDABEAT in a 12-second clip with numeric passphrase 2323", asyn
     strength: 0.018
   });
 
-  assert.equal(encoded.repeats, 3);
+  assert.equal(encoded.repeats, 2);
 
   const detected = await detectWatermark({
     channels: encoded.channels,
@@ -185,5 +185,5 @@ test("detects LVONDABEAT in a 12-second clip with numeric passphrase 2323", asyn
 
   assert.equal(detected.detected, true, detected.reason);
   assert.equal(detected.message, message);
-  assert.equal(detected.repeats, 3);
+  assert.equal(detected.repeats, 2);
 });
