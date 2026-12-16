@@ -448,12 +448,12 @@ async function searchScreenshotRegion(pixels, width, height, key, cache) {
   // Search portrait previews by their own aspect ratio, independently of the
   // full screenshot dimensions.
   const previewAspectRatios = [
-    0.5618, 0.5625, 0.56, 0.565, 0.555, 0.57, 0.55, 0.575,
-    0.545, 0.58, 0.535, 0.59, 0.52, 0.60, 0.50, 0.625
+    0.5618, 0.438, 0.5625, 0.56, 0.565, 0.555, 0.57, 0.55,
+    0.575, 0.545, 0.58, 0.535, 0.59, 0.52, 0.60, 0.50
   ];
   const widthFractions = [
-    0.838, 0.835, 0.84, 0.832, 0.845, 0.83, 0.85, 0.825,
-    0.855, 0.82, 0.86, 0.81, 0.87, 0.80, 0.88, 0.90, 0.75, 0.70
+    0.838, 0.705, 0.835, 0.84, 0.832, 0.845, 0.83, 0.85,
+    0.825, 0.855, 0.82, 0.86, 0.81, 0.87, 0.80, 0.88, 0.90, 0.75
   ];
 
   for (const fraction of widthFractions) {
