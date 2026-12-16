@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { webcrypto } from 'node:crypto';
 import { embedImageWatermark, detectImageWatermark } from '../imageWatermark.js';
+import { debugImageRegistration } from '../imageRegistration.js';
 
 if (!globalThis.crypto?.subtle) globalThis.crypto = webcrypto;
 
@@ -157,6 +158,26 @@ test('survives BitChat display upscaling and a full chat screenshot', async () =
   assert.equal(result.detected, true, result.reason);
   assert.equal(result.message, MESSAGE);
   assert.ok(result.screenshotCrop);
+});
+
+test('diagnoses invisible registration marker detection', async () => {
+  const encoded = await makeEncoded();
+  const mirrored = runPython(`
+import sys
+from PIL import Image
+w, h = map(int, sys.argv[1:3])
+im = Image.frombytes('RGBA', (w, h), sys.stdin.buffer.read())
+im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+sys.stdout.buffer.write(im.tobytes())
+`, encoded.pixels, SOURCE_WIDTH, SOURCE_HEIGHT);
+  const diagnostic = await debugImageRegistration({
+    pixels: mirrored,
+    width: SOURCE_WIDTH,
+    height: SOURCE_HEIGHT,
+    key: KEY
+  });
+  console.log('SYNC_DIAG', JSON.stringify(diagnostic));
+  assert.ok(true);
 });
 
 test('recovers after a 90-degree rotation', async () => {
