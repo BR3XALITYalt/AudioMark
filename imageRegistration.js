@@ -582,51 +582,41 @@ export async function registerImageFromSyncMarkers({ pixels, width, height, key 
 export async function debugImageRegistration({ pixels, width, height, key }) {
   const size = canonicalSize(width, height);
   const luma = buildCanonicalLuma(pixels, width, height, size.width, size.height);
+  const integral = buildIntegralImage(luma, size.width, size.height);
   const codes = await createMarkerCodes(key);
   const candidateSets = scanMarkerCandidates(luma, size.width, size.height, codes);
   const transform = fitRegisteredTransform(candidateSets, size.width, size.height);
-  const expectedRadius = MARKER_RADIUS;
-  const expectedMarkers = [];
   const markerGridScores = [];
-  const rings = makeRingOffsets(expectedRadius, size.width);
+
   for (let markerId = 0; markerId < codes.length; markerId++) {
-    const rowScores = [];
+    const positions = [];
     for (let row = 0; row < MARKER_ROWS; row++) {
       for (let column = 0; column < MARKER_COLUMNS; column++) {
-        const x = Math.round(GRID_X[column] * (size.width - 1));
-        const y = Math.round(GRID_Y[row] * (size.height - 1));
-        const score = scoreMarkerAt(luma, size.width, x, y, rings, codes[markerId]);
-        rowScores.push({
-          x, y,
-          score: Number(score.score.toFixed(3)),
-          correlation: Number(score.correlation.toFixed(3))
+        const centerX = Math.round(GRID_X[column] * (size.width - 1));
+        const centerY = Math.round(GRID_Y[row] * (size.height - 1));
+        const result = scorePatchAt(
+          integral, size.width, size.height,
+          centerX, centerY, MARKER_CHIP_SIZE, codes[markerId], false
+        );
+        positions.push({
+          x: centerX,
+          y: centerY,
+          score: Number(result.score.toFixed(3)),
+          correlation: Number(result.correlation.toFixed(3))
         });
       }
     }
-    markerGridScores.push({ markerId, positions: rowScores });
+    markerGridScores.push({ markerId, positions });
   }
 
-  for (let row = 0; row < MARKER_ROWS; row++) {
-    for (let column = 0; column < MARKER_COLUMNS; column++) {
-      const id = row * MARKER_COLUMNS + column;
-      const x = Math.round(GRID_X[column] * (size.width - 1));
-      const y = Math.round(GRID_Y[row] * (size.height - 1));
-      const score = scoreMarkerAt(luma, size.width, x, y, rings, codes[id]);
-      expectedMarkers.push({
-        id, x, y, radius: expectedRadius,
-        score: Number(score.score.toFixed(3)),
-        correlation: Number(score.correlation.toFixed(3))
-      });
-    }
-  }
   return {
     size,
-    expectedMarkers,
     markerGridScores,
     candidates: candidateSets.map(list => list.slice(0, 40).map(candidate => ({
       x: candidate.x,
       y: candidate.y,
       radius: candidate.radius,
+      chipSize: candidate.chipSize,
       score: Number(candidate.score.toFixed(3)),
       correlation: Number(candidate.correlation.toFixed(3))
     }))),
