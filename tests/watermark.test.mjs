@@ -11,7 +11,6 @@ if (!globalThis.crypto?.subtle) {
 
 const SAMPLE_RATE = 44100;
 const BLOCK_SECONDS = 512 / 11025;
-const PACKET_SECONDS = BLOCK_SECONDS * 320;
 
 function makeFixture(durationSeconds) {
   const frameCount = Math.floor(SAMPLE_RATE * durationSeconds);
@@ -91,4 +90,23 @@ test("writes a valid 24-bit PCM WAV header", async () => {
   assert.equal(String.fromCharCode(...bytes.slice(8, 12)), "WAVE");
   assert.equal(view.getUint16(34, true), 24);
   assert.equal(view.getUint32(40, true), 12);
+});
+
+
+test("short ASCII messages fit in shorter clips", async () => {
+  const message = "BR3X";
+  const packetBits = (8 + message.length) * 8;
+  const minimumSeconds = BLOCK_SECONDS * packetBits;
+  const source = makeFixture(minimumSeconds + 0.1);
+
+  const encoded = await embedWatermark({
+    ...source,
+    message,
+    key: "short clip test key",
+    strength: 0.03
+  });
+
+  assert.equal(encoded.repeats, 1);
+  assert.ok(source.channels[0].length / SAMPLE_RATE < 14.9);
+  assert.equal(encoded.message, message);
 });
