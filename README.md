@@ -68,3 +68,15 @@ The packet is repeated in fixed-duration blocks. The first prototype expects the
 ## License
 
 GPL-3.0-or-later.
+
+
+## Run the browser app
+
+The project is a static site. To publish it with GitHub Pages:
+
+1. Open the repository's **Settings**.
+2. Open **Pages**.
+3. Under **Build and deployment**, select **Deploy from a branch**.
+4. Select branch `main` and folder `/(root)`, then save.
+
+The site entry point is `index.html`. For local testing, serve the repository root through `localhost` rather than opening the page as a `file://` URL, because the app uses Web Crypto for key derivation.
