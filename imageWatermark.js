@@ -180,7 +180,7 @@ function ditheredAdjustment(delta, x, y, size) {
   return Math.sign(delta) * (whole + fractionalStep);
 }
 
-function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, originY, regionWidth, regionHeight, x, y, size, delta, reservedMask = null) {
+function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, originY, regionWidth, regionHeight, x, y, size, delta, reservedMask = null, originalPixels = null) {
   const bounds = sourceBounds(
     x, y, size, width, height, gridWidth, gridHeight,
     originX, originY, regionWidth, regionHeight
@@ -201,6 +201,14 @@ function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, origi
 
       const adjustment = ditheredAdjustment(delta, px, py, size);
       if (adjustment === 0) continue;
+
+      // Bound the total payload plus registration change against the original.
+      if (originalPixels && (
+        Math.abs(pixels[offset] + adjustment - originalPixels[offset]) > 4 ||
+        Math.abs(pixels[offset + 1] + adjustment - originalPixels[offset + 1]) > 4 ||
+        Math.abs(pixels[offset + 2] + adjustment - originalPixels[offset + 2]) > 4
+      )) continue;
+
       pixels[offset] = Math.max(0, Math.min(255, pixels[offset] + adjustment));
       pixels[offset + 1] = Math.max(0, Math.min(255, pixels[offset + 1] + adjustment));
       pixels[offset + 2] = Math.max(0, Math.min(255, pixels[offset + 2] + adjustment));
@@ -283,7 +291,7 @@ function localResidual(integral, gridWidth, gridHeight, x, y, size) {
   return innerSum / innerArea - ringSum / ringArea;
 }
 
-function applyLayer(output, width, height, gridWidth, gridHeight, plan, bits, reservedMask = null, originX = 0, originY = 0, regionWidth = width, regionHeight = height) {
+function applyLayer(output, width, height, gridWidth, gridHeight, plan, bits, reservedMask = null, originalPixels = null, originX = 0, originY = 0, regionWidth = width, regionHeight = height) {
   const carrierCount = bits.length * plan.repeats;
 
   for (let i = 0; i < carrierCount; i++) {
@@ -296,7 +304,7 @@ function applyLayer(output, width, height, gridWidth, gridHeight, plan, bits, re
     applyBlock(
       output, width, height, gridWidth, gridHeight,
       originX, originY, regionWidth, regionHeight,
-      x, y, plan.size, delta, reservedMask
+      x, y, plan.size, delta, reservedMask, originalPixels
     );
   }
 }
@@ -476,7 +484,7 @@ export async function embedImageWatermark({ pixels, width, height, message, key 
   for (const layerId of EMBED_ORDER) {
     applyLayer(
       output, width, height, grid.width, grid.height,
-      plans[layerId], bits, reservedMask
+      plans[layerId], bits, reservedMask, pixels
     );
   }
 
