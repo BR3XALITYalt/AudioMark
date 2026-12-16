@@ -20,14 +20,14 @@ This is the audio analogue of hiding a tiny visual change in a busy scene: the m
 
 ### Image watermarking
 
-Images use a separate keyed, block-based spread-spectrum method:
+Images use a keyed **Sierpiński-triangle block spread** carrier:
 
-1. A printable ASCII message is stored in a compact packet with a format marker, version, message length, and CRC-16.
-2. A keyed pseudo-random ordering selects normalized locations across a two-dimensional grid. The layout is based on image proportions rather than fixed pixel coordinates.
-3. Each packet bit is embedded in three separate local blocks by adjusting a low-frequency luminance pattern. The detector correlates the same keyed block locations, votes across repetitions, and validates the packet with CRC-16.
-4. Image output can be exported as lossless PNG or lossy JPEG. JPEG quality is adjustable.
+1. A printable ASCII message is packed with a format marker, version, length, and CRC-16.
+2. Carrier locations follow a five-level Sierpiński gasket generated from Pascal's triangle modulo two. The 243 active triangle nodes each contain two orthogonal low-frequency luminance carriers.
+3. Packet bits are spread across the keyed carrier order with three copies per bit. The detector correlates the same local carriers, majority-votes the repeated bits, and validates the recovered packet with CRC-16.
+4. Image output supports PNG or JPEG. JPEG quality is adjustable; the default is 85 to match BitChat Android's outgoing-image encoder.
 
-The block pattern is intended to be more tolerant of recompression and moderate resizing than pixel LSB embedding. This is an experimental approach, not a guarantee: severe downscaling, cropping, perspective changes, image filters, or strong JPEG compression can still destroy the mark.
+The current carrier capacity supports image messages up to **12 printable ASCII characters**. Audio messages retain the separate 32-character limit. The target strength is a quality/robustness compromise; the method is experimental and image-dependent.
 
 ### Important audio algorithm qualification
 
@@ -49,7 +49,7 @@ Research has demonstrated additive pseudo-random audio watermarks shaped by temp
 - Image output can be written as PNG or JPEG using the browser canvas encoder.
 - Processing happens locally in the browser. Media files are not uploaded.
 
-The prototype does not encode MP3 or OGG itself. To test audio codec resilience, export the watermarked WAV, convert a copy to OGG/MP3 using a separate encoder, then open that converted copy in AudioMark's detector. Image detection should be tested on the exact exported and redistributed file. The image method is designed to tolerate some JPEG damage, but its actual limit must be measured in the target app.
+The prototype does not encode MP3 or OGG itself. To test audio codec resilience, export the watermarked WAV, convert a copy to OGG/MP3 using a separate encoder, then open that converted copy in AudioMark's detector. Image detection should be tested on the exact exported and redistributed file. Automated tests simulate BitChat Android scaling to 224 × 512, JPEG quality 85, display upscaling, and a 674 × 1,536 chat screenshot.
 
 ## Watermark message and key
 
@@ -66,9 +66,9 @@ The audio packet is repeated in fixed-duration blocks. Shorter messages produce 
 - Experimental; not yet benchmarked against a broad OGG/MP3 transcoding matrix.
 - Audio uses a masking proxy instead of a full psychoacoustic model.
 - The audio detector searches supported packet lengths, but expects the file to start at the original beginning. Offset/crop synchronization is future work.
-- Image watermarking uses repeated keyed low-frequency block carriers. Moderate resizing and JPEG tolerance are targets that require real-world testing.
-- The detector expects the image region itself. A full BitChat conversation screenshot includes unrelated UI pixels, so crop to the displayed image before decoding. Automatic image-region discovery is not implemented.
-- Browser tests cover the BitChat-like 475 × 1,085 display footprint and resized versions. They do not replace tests against BitChat itself or a real JPEG encode/decode cycle.
+- Image watermarking uses a five-level Sierpiński triangle with two carrier lanes per node and three copies per bit. Image messages are limited to 12 characters by carrier capacity.
+- Screenshot detection searches large insets with an aspect ratio close to the screenshot. Screenshots with a small, heavily cropped, rotated, or perspective-distorted attachment may not be found.
+- Automated Pillow tests exercise the Android-equivalent 224 × 512 JPEG quality-85 pipeline and a simulated 475 × 1,085 in-chat preview inside a 674 × 1,536 screenshot. This is a reproducible simulation, not a test executed inside the BitChat app itself.
 - Short audio may not contain a complete packet. Packet duration depends on message length: (6 + message characters) × 8 bits × 512 chips ÷ 11,025 chips/second. For example, a 10-character message needs about 5.9 seconds per packet. A 12-second clip can carry two complete copies.
 - Acoustic speaker-to-microphone recovery is not implemented or claimed.
 - The default audio embedding strength is 0.120, with a maximum addition RMS of 0.004. The watermark strength is a quality/robustness trade-off. Listen to the output and test the exact distribution pipeline before relying on it.
@@ -77,9 +77,8 @@ The audio packet is repeated in fixed-duration blocks. Shorter messages produce 
 
 - [x] Shared media picker and separate Encode / Decode tabs.
 - [x] Audio additive keyed spread-spectrum prototype.
-- [x] Keyed block-based image watermarking with PNG/JPEG export.
-- [ ] Verify BitChat recompression and in-chat display resizing.
-- [ ] Verify watermark recovery from screenshots cropped to the displayed image.
+- [x] Keyed Sierpiński-triangle image watermark with PNG/JPEG export.
+- [x] Automated BitChat Android JPEG quality-85 and screenshot-survival tests.
 - [x] Blind detection and packet integrity checks.
 - [x] Native browser decoding and custom PCM WAV export; no FFmpeg.wasm.
 - [ ] Broader signal-quality measurements and listening tests.
