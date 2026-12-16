@@ -110,3 +110,27 @@ test("short ASCII messages fit in shorter clips", async () => {
   assert.ok(source.channels[0].length / SAMPLE_RATE < 14.9);
   assert.equal(encoded.message, message);
 });
+
+
+test("detects the default-strength watermark on a music-like signal", async () => {
+  const message = "Property Of blablabla";
+  const packetBits = (8 + message.length) * 8;
+  const source = makeFixture(BLOCK_SECONDS * packetBits * 12.5);
+  const key = "==-[p;";
+
+  const encoded = await embedWatermark({
+    ...source,
+    message,
+    key,
+    strength: 0.018
+  });
+
+  const detected = await detectWatermark({
+    channels: encoded.channels,
+    sampleRate: encoded.sampleRate,
+    key
+  });
+
+  assert.equal(detected.detected, true, detected.reason);
+  assert.equal(detected.message, message);
+});
