@@ -247,6 +247,38 @@ function scorePatchAt(integral, width, height, centerX, centerY, chipSize, code,
   };
 }
 
+function addTopCandidate(list, candidate, limit = 256) {
+  const quality = candidate.score * candidate.correlation;
+  for (let i = 0; i < list.length; i++) {
+    const existing = list[i];
+    const separation = Math.max(4, Math.min(candidate.radius, existing.radius) * 0.35);
+    if (Math.hypot(candidate.x - existing.x, candidate.y - existing.y) < separation) {
+      if (quality > existing.score * existing.correlation) list[i] = candidate;
+      list.sort((a, b) => b.score * b.correlation - a.score * a.correlation);
+      return;
+    }
+  }
+  list.push(candidate);
+  list.sort((a, b) => b.score * b.correlation - a.score * a.correlation);
+  if (list.length > limit) list.length = limit;
+}
+
+function pruneCandidates(candidates, limit = 4) {
+  const sorted = [...candidates].sort(
+    (a, b) => b.score * b.correlation - a.score * a.correlation
+  );
+  const result = [];
+  for (const candidate of sorted) {
+    const duplicate = result.some(other =>
+      Math.hypot(candidate.x - other.x, candidate.y - other.y) <
+      Math.max(4, Math.min(candidate.radius, other.radius) * 0.30)
+    );
+    if (!duplicate) result.push(candidate);
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+
 function scanMarkerCandidates(luma, width, height, codes) {
   const integral = buildIntegralImage(luma, width, height);
   const candidates = Array.from({ length: codes.length }, () => []);
