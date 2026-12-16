@@ -193,9 +193,9 @@ function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, origi
 
       if (reservedMask) {
         const gx = Math.min(gridWidth - 1,
-          Math.floor((px - originX) * gridWidth / regionWidth));
+          Math.floor(((px - originX) + 0.5) * gridWidth / regionWidth));
         const gy = Math.min(gridHeight - 1,
-          Math.floor((py - originY) * gridHeight / regionHeight));
+          Math.floor(((py - originY) + 0.5) * gridHeight / regionHeight));
         if (reservedMask[gy * gridWidth + gx]) continue;
       }
 
