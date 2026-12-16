@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Local-first additive audio watermark encoder and detector.">
+  <title>AudioMark</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="page">
+    <header class="site-header">
+      <h1>AudioMark</h1>
+      <p>Audio file watermark encoder and detector</p>
+    </header>
+
+    <section class="panel" aria-labelledby="encode-heading">
+      <h2 id="encode-heading">Embed a watermark</h2>
+      <p class="intro">Add a low-level, keyed noise-like signature to an existing audio file. The output is a new WAV file.</p>
+
+      <label for="encode-file">Source audio</label>
+      <input id="encode-file" type="file" accept="audio/*,.wav,.mp3,.ogg,.oga,.opus,.flac,.m4a,.aiff">
+      <p class="file-name" id="encode-file-name">No file selected</p>
+
+      <label for="watermark-message">ASCII watermark message</label>
+      <input id="watermark-message" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="BR3XALITY · LVONDABEAT">
+      <p class="hint"><span id="message-count">0 / 32 characters</span>. Printable ASCII only.</p>
+
+      <label for="watermark-key">Watermark passphrase</label>
+      <input id="watermark-key" type="password" autocomplete="off" placeholder="Enter a passphrase">
+      <p class="hint">Detection requires the same passphrase. AudioMark does not store it.</p>
+
+      <div class="range-row">
+        <label for="strength">Embedding strength</label>
+        <output id="strength-value" for="strength">0.018</output>
+      </div>
+      <input id="strength" type="range" min="0.006" max="0.030" step="0.001" value="0.018">
+      <p class="hint">Higher values may improve detection but increase the chance of audible artifacts.</p>
+
+      <button id="encode-button" type="button">Embed watermark and export WAV</button>
+      <progress id="encode-progress" max="100" value="0"></progress>
+      <p id="encode-status" class="status" role="status" aria-live="polite">Choose a source file to begin.</p>
+
+      <a id="encode-download" class="download" hidden>Download watermarked WAV</a>
+      <audio id="output-audio" controls hidden></audio>
+    </section>
+
+    <section class="panel" aria-labelledby="detect-heading">
+      <h2 id="detect-heading">Detect a watermark</h2>
+      <p class="intro">Select an original or converted copy. Detection is blind and does not need the source file.</p>
+
+      <label for="detect-file">Audio to inspect</label>
+      <input id="detect-file" type="file" accept="audio/*,.wav,.mp3,.ogg,.oga,.opus,.flac,.m4a,.aiff">
+      <p class="file-name" id="detect-file-name">No file selected</p>
+
+      <label for="detect-key">Watermark passphrase</label>
+      <input id="detect-key" type="password" autocomplete="off" placeholder="Enter the encoding passphrase">
+
+      <button id="detect-button" type="button">Detect watermark</button>
+      <progress id="detect-progress" max="100" value="0"></progress>
+      <p id="detect-status" class="status" role="status" aria-live="polite">Choose an audio file to inspect.</p>
+    </section>
+
+    <section class="notes" aria-labelledby="about-heading">
+      <h2 id="about-heading">How it works</h2>
+      <p>AudioMark adds a keyed, pseudo-random signal instead of replacing sample bits. Its level follows energy in a selected audio band, concentrating the mark in active sections where the music may mask it.</p>
+      <p>This prototype uses an energy-based masking estimate, not a full psychoacoustic model. It is experimental and has not yet been validated against MP3 or OGG conversion, trimming, or microphone recording.</p>
+      <p><strong>Output:</strong> 24-bit PCM WAV. Audio is decoded by your browser and processed locally. No FFmpeg.wasm, server upload, or external library is used.</p>
+      <p><strong>Duration:</strong> At least 14.9 seconds is required for one complete packet. Messages are limited to 32 printable ASCII characters.</p>
+    </section>
+
+    <footer>
+      <a href="https://github.com/BR3XALITYalt/AudioMark">AudioMark source code</a>
+      <span>Experimental software · Do not treat watermark detection as legal proof of ownership.</span>
+    </footer>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
