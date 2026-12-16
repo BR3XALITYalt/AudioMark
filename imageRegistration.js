@@ -2,7 +2,7 @@ const MARKER_ROWS = 3;
 const MARKER_COLUMNS = 3;
 const RING_COUNT = 12;
 const MARKER_RADIUS_RATIO = 0.09;
-const MARKER_STRENGTH = 1.60;
+const MARKER_STRENGTH = 1.20;
 const GRID_X = [0.14, 0.50, 0.86];
 const GRID_Y = [0.12, 0.50, 0.88];
 
@@ -223,7 +223,7 @@ function scoreMarkerAt(luma, width, centerX, centerY, rings, code) {
   return { score, correlation };
 }
 
-function addTopCandidate(list, candidate, limit = 32) {
+function addTopCandidate(list, candidate, limit = 64) {
   const quality = candidate.score * candidate.correlation;
 
   // Keep spatially separated peaks. A global top-N list tends to fill with
@@ -321,15 +321,15 @@ function scanMarkerCandidates(luma, width, height, codes) {
   }
 
   return candidates.map((list, markerId) => {
-    const coarse = pruneCandidates(list, 16);
+    const coarse = pruneCandidates(list, 32);
     const refined = [];
 
     for (const candidate of coarse) {
       for (let radius = Math.max(minRadius, candidate.radius - 2);
            radius <= Math.min(maxRadius, candidate.radius + 2); radius++) {
         const rings = makeRingOffsets(radius, width);
-        for (let dy = -4; dy <= 4; dy++) {
-          for (let dx = -4; dx <= 4; dx++) {
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
             const x = candidate.x + dx;
             const y = candidate.y + dy;
             if (x < radius || y < radius || x >= width - radius || y >= height - radius) continue;
@@ -342,7 +342,7 @@ function scanMarkerCandidates(luma, width, height, codes) {
       }
     }
 
-    return pruneCandidates(refined, 10);
+    return pruneCandidates(refined, 20);
   });
 }
 
@@ -392,17 +392,28 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
 
   if (ids.length < 3) return null;
 
+  const triplets = [];
   for (let i = 0; i < ids.length - 2; i++) {
     for (let j = i + 1; j < ids.length - 1; j++) {
       for (let k = j + 1; k < ids.length; k++) {
         const selectedIds = [ids[i], ids[j], ids[k]];
-        const sourceArea =
-          (GRID_X[selectedIds[1] % 3] - GRID_X[selectedIds[0] % 3]) *
-          (GRID_Y[Math.floor(selectedIds[2] / 3)] - GRID_Y[Math.floor(selectedIds[0] / 3)]) -
-          (GRID_Y[Math.floor(selectedIds[1] / 3)] - GRID_Y[Math.floor(selectedIds[0] / 3)]) *
-          (GRID_X[selectedIds[2] % 3] - GRID_X[selectedIds[0] % 3]);
-        if (Math.abs(sourceArea) < 1e-4) continue;
+        const p0 = [GRID_X[selectedIds[0] % 3], GRID_Y[Math.floor(selectedIds[0] / 3)]];
+        const p1 = [GRID_X[selectedIds[1] % 3], GRID_Y[Math.floor(selectedIds[1] / 3)]];
+        const p2 = [GRID_X[selectedIds[2] % 3], GRID_Y[Math.floor(selectedIds[2] / 3)]];
+        const sourceArea = (p1[0] - p0[0]) * (p2[1] - p0[1]) -
+          (p1[1] - p0[1]) * (p2[0] - p0[0]);
+        if (Math.abs(sourceArea) >= 1e-4) {
+          triplets.push({ ids: selectedIds, area: Math.abs(sourceArea) });
+        }
+      }
+    }
+  }
 
+  // Broad triangles constrain rotation, scale and reflection more accurately.
+  // Keep a few alternatives so partial crops can still register.
+  triplets.sort((a, b) => b.area - a.area);
+  for (const triplet of triplets.slice(0, 16)) {
+        const selectedIds = triplet.ids;
         const first = candidateSets[selectedIds[0]];
         const second = candidateSets[selectedIds[1]];
         const third = candidateSets[selectedIds[2]];
@@ -488,8 +499,6 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
             }
           }
         }
-      }
-    }
   }
 
   return best;
