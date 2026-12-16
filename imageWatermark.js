@@ -459,7 +459,8 @@ async function searchScreenshotRegion(pixels, width, height, key, cache) {
   for (const fraction of widthFractions) {
     const cropWidth = Math.round(width * fraction);
     if (cropWidth < MIN_IMAGE_DIMENSION || cropWidth > width) continue;
-    const x = Math.floor((width - cropWidth) / 2);
+    const centeredX = Math.floor((width - cropWidth) / 2);
+    const xOffsets = [0, 4, -4, 8, -8, 12, -12, 16, -16];
 
     for (const aspect of previewAspectRatios) {
       const cropHeight = Math.round(cropWidth / aspect);
@@ -468,44 +469,47 @@ async function searchScreenshotRegion(pixels, width, height, key, cache) {
       const { plans } = await getPlansForRegion(key, cropWidth, cropHeight, cache);
       const maxY = height - cropHeight;
 
-      // BitChat image previews are centered horizontally, but their vertical
-      // position depends on the bubble and timestamp. Scan every second row.
-      for (let y = 0; y <= maxY; y += 2) {
-        const headerFound = await decodeRegion(
-          pixels, width, height, x, y, cropWidth, cropHeight,
-          plans, true
-        );
-        if (!headerFound) continue;
+      // Bubble borders can shift the preview slightly off the screen center.
+      for (const offset of xOffsets) {
+        const x = centeredX + offset;
+        if (x < 0 || x + cropWidth > width) continue;
 
-        const decoded = await decodeRegion(
-          pixels, width, height, x, y, cropWidth, cropHeight,
-          plans, false
-        );
-        if (decoded) {
-          decoded.screenshotCrop = {
-            x, y, width: cropWidth, height: cropHeight
-          };
-          return decoded;
+        for (let y = 0; y <= maxY; y += 2) {
+          const headerFound = await decodeRegion(
+            pixels, width, height, x, y, cropWidth, cropHeight,
+            plans, true
+          );
+          if (!headerFound) continue;
+
+          const decoded = await decodeRegion(
+            pixels, width, height, x, y, cropWidth, cropHeight,
+            plans, false
+          );
+          if (decoded) {
+            decoded.screenshotCrop = {
+              x, y, width: cropWidth, height: cropHeight
+            };
+            return decoded;
+          }
         }
-      }
 
-      // Include odd-row alignments without repeating the even-row work.
-      for (let y = 1; y <= maxY; y += 2) {
-        const headerFound = await decodeRegion(
-          pixels, width, height, x, y, cropWidth, cropHeight,
-          plans, true
-        );
-        if (!headerFound) continue;
+        for (let y = 1; y <= maxY; y += 2) {
+          const headerFound = await decodeRegion(
+            pixels, width, height, x, y, cropWidth, cropHeight,
+            plans, true
+          );
+          if (!headerFound) continue;
 
-        const decoded = await decodeRegion(
-          pixels, width, height, x, y, cropWidth, cropHeight,
-          plans, false
-        );
-        if (decoded) {
-          decoded.screenshotCrop = {
-            x, y, width: cropWidth, height: cropHeight
-          };
-          return decoded;
+          const decoded = await decodeRegion(
+            pixels, width, height, x, y, cropWidth, cropHeight,
+            plans, false
+          );
+          if (decoded) {
+            decoded.screenshotCrop = {
+              x, y, width: cropWidth, height: cropHeight
+            };
+            return decoded;
+          }
         }
       }
     }
