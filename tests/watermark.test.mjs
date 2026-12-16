@@ -10,7 +10,7 @@ if (!globalThis.crypto?.subtle) {
 }
 
 const SAMPLE_RATE = 44100;
-const BLOCK_SECONDS = 256 / 11025;
+const BLOCK_SECONDS = 512 / 11025;
 const PACKET_SECONDS = BLOCK_SECONDS * 320;
 
 function makeFixture(durationSeconds) {
@@ -36,8 +36,9 @@ function makeFixture(durationSeconds) {
 }
 
 test("embeds and blindly detects a printable ASCII message", async () => {
-  const source = makeFixture(PACKET_SECONDS * 8.2);
   const message = "BR3XALITY LVONDABEAT";
+  const packetBits = (8 + message.length) * 8;
+  const source = makeFixture(BLOCK_SECONDS * packetBits * 8.2);
   const key = "test passphrase 2026";
 
   const encoded = await embedWatermark({
@@ -59,10 +60,12 @@ test("embeds and blindly detects a printable ASCII message", async () => {
 });
 
 test("does not report a watermark with the wrong passphrase", async () => {
-  const source = makeFixture(PACKET_SECONDS * 8.2);
+  const message = "AUDIO MARK TEST";
+  const packetBits = (8 + message.length) * 8;
+  const source = makeFixture(BLOCK_SECONDS * packetBits * 8.2);
   const encoded = await embedWatermark({
     ...source,
-    message: "AUDIO MARK TEST",
+    message,
     key: "correct passphrase",
     strength: 0.03
   });
