@@ -1,0 +1,91 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
+
+import { embedWatermark, detectWatermark } from "../watermark.js";
+import { encodePcm24Wav } from "../wav.js";
+
+if (!globalThis.crypto?.subtle) {
+  Object.defineProperty(globalThis, "crypto", { value: webcrypto });
+}
+
+const SAMPLE_RATE = 44100;
+const BLOCK_SECONDS = 512 / 11025;
+const PACKET_SECONDS = BLOCK_SECONDS * 320;
+
+function makeFixture(durationSeconds) {
+  const frameCount = Math.floor(SAMPLE_RATE * durationSeconds);
+  const samples = new Float32Array(frameCount);
+  let state = 0x12345678;
+
+  for (let i = 0; i < frameCount; i++) {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    const noise = ((state >>> 0) / 0xffffffff) * 2 - 1;
+    const time = i / SAMPLE_RATE;
+
+    samples[i] =
+      0.12 * Math.sin(2 * Math.PI * 170 * time) +
+      0.045 * Math.sin(2 * Math.PI * 1750 * time) +
+      0.025 * Math.sin(2 * Math.PI * 3300 * time) +
+      0.012 * noise;
+  }
+
+  return { channels: [samples], sampleRate: SAMPLE_RATE };
+}
+
+test("embeds and blindly detects a printable ASCII message", async () => {
+  const source = makeFixture(PACKET_SECONDS * 8.2);
+  const message = "BR3XALITY LVONDABEAT";
+  const key = "test passphrase 2026";
+
+  const encoded = await embedWatermark({
+    ...source,
+    message,
+    key,
+    strength: 0.03
+  });
+
+  const detected = await detectWatermark({
+    channels: encoded.channels,
+    sampleRate: encoded.sampleRate,
+    key
+  });
+
+  assert.equal(detected.detected, true, detected.reason);
+  assert.equal(detected.message, message);
+  assert.ok(detected.repeats >= 8);
+});
+
+test("does not report a watermark with the wrong passphrase", async () => {
+  const source = makeFixture(PACKET_SECONDS * 8.2);
+  const encoded = await embedWatermark({
+    ...source,
+    message: "AUDIO MARK TEST",
+    key: "correct passphrase",
+    strength: 0.03
+  });
+
+  const detected = await detectWatermark({
+    channels: encoded.channels,
+    sampleRate: encoded.sampleRate,
+    key: "incorrect passphrase"
+  });
+
+  assert.equal(detected.detected, false);
+});
+
+test("writes a valid 24-bit PCM WAV header", async () => {
+  const audio = encodePcm24Wav(
+    [new Float32Array([0, 0.25, -0.25, 0.5])],
+    44100
+  );
+  const bytes = new Uint8Array(await audio.arrayBuffer());
+  const view = new DataView(bytes.buffer);
+
+  assert.equal(String.fromCharCode(...bytes.slice(0, 4)), "RIFF");
+  assert.equal(String.fromCharCode(...bytes.slice(8, 12)), "WAVE");
+  assert.equal(view.getUint16(34, true), 24);
+  assert.equal(view.getUint32(40, true), 12);
+});
