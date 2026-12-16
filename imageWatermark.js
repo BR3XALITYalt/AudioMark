@@ -6,9 +6,9 @@ const CANONICAL_MAX_DIMENSION = 512;
 const MIN_IMAGE_DIMENSION = 224;
 
 const LAYERS = [
-  { id: "pixel", size: 1, strength: 1.35, maxRepeats: 128, weight: 2 },
-  { id: "block2", size: 2, strength: 0.85, maxRepeats: 24, weight: 1 },
-  { id: "block4", size: 4, strength: 0.45, maxRepeats: 12, weight: 1 }
+  { id: "pixel", size: 1, strength: 1.40, maxRepeats: 192, weight: 2 },
+  { id: "block2", size: 2, strength: 1.00, maxRepeats: 48, weight: 1 },
+  { id: "block4", size: 4, strength: 0.65, maxRepeats: 24, weight: 1 }
 ];
 
 const EMBED_ORDER = ["block4", "block2", "pixel"];
@@ -159,6 +159,20 @@ function sourceBounds(x, y, size, width, height, gridWidth, gridHeight, originX,
   };
 }
 
+function ditheredAdjustment(delta, x, y, size) {
+  const magnitude = Math.abs(delta);
+  const whole = Math.floor(magnitude);
+  const fraction = magnitude - whole;
+  let hash = Math.imul(x + 1, 0x9e3779b1) ^
+    Math.imul(y + 1, 0x85ebca6b) ^
+    Math.imul(size, 0xc2b2ae35);
+  hash = Math.imul(hash ^ (hash >>> 16), 0x7feb352d);
+  hash = Math.imul(hash ^ (hash >>> 15), 0x846ca68b);
+  hash ^= hash >>> 16;
+  const fractionalStep = (hash >>> 0) / 0x100000000 < fraction ? 1 : 0;
+  return Math.sign(delta) * (whole + fractionalStep);
+}
+
 function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, originY, regionWidth, regionHeight, x, y, size, delta) {
   const bounds = sourceBounds(
     x, y, size, width, height, gridWidth, gridHeight,
@@ -169,9 +183,11 @@ function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, origi
     let offset = (py * width + bounds.x0) * 4;
     for (let px = bounds.x0; px < bounds.x1; px++, offset += 4) {
       if (pixels[offset + 3] === 0) continue;
-      pixels[offset] = Math.max(0, Math.min(255, pixels[offset] + delta));
-      pixels[offset + 1] = Math.max(0, Math.min(255, pixels[offset + 1] + delta));
-      pixels[offset + 2] = Math.max(0, Math.min(255, pixels[offset + 2] + delta));
+      const adjustment = ditheredAdjustment(delta, px, py, size);
+      if (adjustment === 0) continue;
+      pixels[offset] = Math.max(0, Math.min(255, pixels[offset] + adjustment));
+      pixels[offset + 1] = Math.max(0, Math.min(255, pixels[offset + 1] + adjustment));
+      pixels[offset + 2] = Math.max(0, Math.min(255, pixels[offset + 2] + adjustment));
     }
   }
 }
@@ -415,7 +431,8 @@ async function decodeRegion(pixels, width, height, originX, originY, regionWidth
     message: decoded.message,
     layersUsed: decoded.layersUsed,
     method: "keyed multi-scale pixel spread",
-    copies: {
+    copies: 3,
+    layerCopies: {
       "1x1": plans.pixel.repeats,
       "2x2": plans.block2.repeats,
       "4x4": plans.block4.repeats
