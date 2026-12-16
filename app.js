@@ -82,9 +82,23 @@ strengthInput.addEventListener("input", () => {
   strengthValue.textContent = Number(strengthInput.value).toFixed(3);
 });
 
-messageInput.addEventListener("input", () => {
-  $("message-count").textContent = messageInput.value.length + " / 32 characters";
-});
+function updateMessageEstimate() {
+  const length = messageInput.value.length;
+  const count = length + " / 32 characters";
+
+  if (length === 0) {
+    $("message-count").textContent = count;
+    return;
+  }
+
+  const packetBits = (8 + length) * 8;
+  const minimumSeconds = packetBits * 512 / 11025;
+  $("message-count").textContent =
+    count + " · about " + minimumSeconds.toFixed(1) + " seconds minimum";
+}
+
+messageInput.addEventListener("input", updateMessageEstimate);
+updateMessageEstimate();
 
 encodeButton.addEventListener("click", async () => {
   encodeButton.disabled = true;
