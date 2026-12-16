@@ -400,12 +400,13 @@ export async function detectWatermark({
     }
   }
 
-  // Try each supported message length, longest first. Include a partial final
-  // packet: each bit is averaged over however many observations are available.
+  // Try each supported message length, longest first. Ignore the incomplete
+  // tail because the encoder writes only complete packet copies.
   for (let messageLength = MAX_MESSAGE_BYTES; messageLength >= 1; messageLength--) {
     const packetBytes = 8 + messageLength;
     const packetBits = packetBytes * 8;
     const repeats = Math.floor(availableBlocks / packetBits);
+    const totalBlocks = repeats * packetBits;
 
     if (repeats < 1) {
       onProgress(0.5 + ((MAX_MESSAGE_BYTES - messageLength + 1) / MAX_MESSAGE_BYTES) * 0.5);
@@ -415,7 +416,7 @@ export async function detectWatermark({
     const sums = new Float64Array(packetBits);
     const counts = new Uint32Array(packetBits);
 
-    for (let block = 0; block < availableBlocks; block++) {
+    for (let block = 0; block < totalBlocks; block++) {
       if (!blockValid[block]) continue;
 
       const bitPosition = block % packetBits;
