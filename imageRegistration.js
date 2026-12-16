@@ -514,6 +514,34 @@ function warpToCanonical(luma, sourceWidth, sourceHeight, transform) {
   return pixels;
 }
 
+export async function debugImageRegistration({ pixels, width, height, key }) {
+  const size = canonicalSize(width, height);
+  const luma = buildCanonicalLuma(pixels, width, height, size.width, size.height);
+  const codes = await createMarkerCodes(key);
+  const candidateSets = scanMarkerCandidates(luma, size.width, size.height, codes);
+  const transform = fitRegisteredTransform(candidateSets, size.width, size.height);
+  return {
+    size,
+    candidateCounts: candidateSets.map(list => list.length),
+    bestCandidates: candidateSets.map(list => list[0] ? {
+      x: list[0].x,
+      y: list[0].y,
+      radius: list[0].radius,
+      score: Number(list[0].score.toFixed(4)),
+      correlation: Number(list[0].correlation.toFixed(4))
+    } : null),
+    transform: transform ? {
+      width: transform.width,
+      height: transform.height,
+      scale: transform.scale,
+      rotationDegrees: transform.rotationDegrees,
+      mirrored: transform.mirrored,
+      markersUsed: transform.markersUsed,
+      residual: transform.residual
+    } : null
+  };
+}
+
 export async function registerImageFromSyncMarkers({ pixels, width, height, key }) {
   const size = canonicalSize(width, height);
   const luma = buildCanonicalLuma(pixels, width, height, size.width, size.height);
