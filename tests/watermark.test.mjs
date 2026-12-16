@@ -11,7 +11,7 @@ if (!globalThis.crypto?.subtle) {
 
 const SAMPLE_RATE = 44100;
 const CHIPS_PER_BIT = 512;
-const BLOCK_SECONDS = CHIPS_PER_BIT / 14700;
+const BLOCK_SECONDS = CHIPS_PER_BIT / 11025;
 
 function makeFixture(durationSeconds) {
   const frameCount = Math.floor(SAMPLE_RATE * durationSeconds);
@@ -37,7 +37,7 @@ function makeFixture(durationSeconds) {
 
 test("embeds and blindly detects a printable ASCII message", async () => {
   const message = "BR3XALITY LVONDABEAT";
-  const packetBits = (8 + message.length) * 8;
+  const packetBits = (6 + message.length) * 8;
   const source = makeFixture(BLOCK_SECONDS * packetBits * 8.2);
   const key = "test passphrase 2026";
 
@@ -61,7 +61,7 @@ test("embeds and blindly detects a printable ASCII message", async () => {
 
 test("does not report a watermark with the wrong passphrase", async () => {
   const message = "AUDIO MARK TEST";
-  const packetBits = (8 + message.length) * 8;
+  const packetBits = (6 + message.length) * 8;
   const source = makeFixture(BLOCK_SECONDS * packetBits * 8.2);
   const encoded = await embedWatermark({
     ...source,
@@ -96,7 +96,7 @@ test("writes a valid 24-bit PCM WAV header", async () => {
 
 test("short ASCII messages fit in shorter clips", async () => {
   const message = "BR3X";
-  const packetBits = (8 + message.length) * 8;
+  const packetBits = (6 + message.length) * 8;
   const minimumSeconds = BLOCK_SECONDS * packetBits;
   const source = makeFixture(minimumSeconds + 0.1);
 
@@ -115,7 +115,7 @@ test("short ASCII messages fit in shorter clips", async () => {
 
 test("detects the default-strength watermark on a music-like signal", async () => {
   const message = "Property Of blablabla";
-  const packetBits = (8 + message.length) * 8;
+  const packetBits = (6 + message.length) * 8;
   const source = makeFixture(BLOCK_SECONDS * packetBits * 12.5);
   const key = "==-[p;";
 
@@ -139,7 +139,7 @@ test("detects the default-strength watermark on a music-like signal", async () =
 
 test("detects a numeric passphrase when enough packet repeats are present", async () => {
   const message = "Property Of blablabla";
-  const packetBits = (8 + message.length) * 8;
+  const packetBits = (6 + message.length) * 8;
   const source = makeFixture(BLOCK_SECONDS * packetBits * 12.5);
   const key = "2323";
 
@@ -164,7 +164,7 @@ test("detects a numeric passphrase when enough packet repeats are present", asyn
 
 test("detects LVONDABEAT in a 12-second clip with numeric passphrase 2323", async () => {
   const message = "LVONDABEAT";
-  const packetBits = (8 + message.length) * 8;
+  const packetBits = (6 + message.length) * 8;
   const source = makeFixture(12);
   const key = "2323";
 
