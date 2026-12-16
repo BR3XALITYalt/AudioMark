@@ -497,7 +497,7 @@ export async function detectImageWatermark({ pixels, width, height, key, searchS
   const directPlanSet = await getPlansForRegion(key, width, height, cache);
   const direct = await decodeRegion(
     pixels, width, height, 0, 0, width, height,
-    directPlanSet.plans, false
+    directPlanSet.plans
   );
   if (direct) return direct;
 
@@ -515,8 +515,7 @@ export async function detectImageWatermark({ pixels, width, height, key, searchS
         registered.width,
         registered.height,
         0, 0, registered.width, registered.height,
-        registeredPlanSet.plans,
-        false
+        registeredPlanSet.plans
       );
 
       if (decoded) {
