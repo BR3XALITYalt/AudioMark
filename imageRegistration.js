@@ -1,6 +1,6 @@
 const MARKER_ROWS = 3;
 const MARKER_COLUMNS = 3;
-const RING_COUNT = 16;
+const RING_COUNT = 12;
 const MARKER_RADIUS_RATIO = 0.12;
 const MARKER_STRENGTH = 1.00;
 const GRID_X = [0.14, 0.50, 0.86];
@@ -50,7 +50,7 @@ async function createMarkerCodes(key) {
 
   const codes = [];
   for (const value of candidates) {
-    if (codes.every(code => hammingDistance(code, value) >= 6)) {
+    if (codes.every(code => hammingDistance(code, value) >= 4)) {
       codes.push(value);
       if (codes.length === MARKER_ROWS * MARKER_COLUMNS) break;
     }
