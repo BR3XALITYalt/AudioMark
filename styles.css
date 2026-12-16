@@ -25,7 +25,7 @@ body {
 }
 
 .site-header {
-  margin-bottom: 28px;
+  margin-bottom: 22px;
   border-bottom: 1px solid #ddd;
   padding-bottom: 18px;
 }
@@ -57,11 +57,41 @@ footer span {
   margin-top: 2px;
 }
 
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid #ccc;
+  margin: 0 0 16px;
+}
+
+.tab-button {
+  min-height: 40px;
+  margin: 0;
+  padding: 8px 16px;
+  border: 1px solid transparent;
+  border-radius: 5px 5px 0 0;
+  background: #fff;
+  color: #333;
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab-button[aria-selected="true"] {
+  border-color: #bbb #bbb #fff;
+  margin-bottom: -1px;
+  color: #111;
+  font-weight: 700;
+}
+
 .panel {
   border: 1px solid #d8d8d8;
   border-radius: 8px;
   padding: 20px;
-  margin: 18px 0;
+  margin: 16px 0;
+}
+
+.source-panel {
+  margin-top: 0;
 }
 
 .intro {
@@ -127,6 +157,10 @@ input[type="range"] {
   accent-color: #1469c7;
 }
 
+.image-note {
+  margin-top: 14px;
+}
+
 button,
 .download {
   display: inline-block;
@@ -180,6 +214,19 @@ audio {
   display: block;
   width: 100%;
   margin-top: 14px;
+}
+
+.image-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 280px;
+  margin-top: 12px;
+  object-fit: contain;
+  border: 1px solid #ddd;
+}
+
+.output-preview {
+  margin-top: 16px;
 }
 
 .notes {
