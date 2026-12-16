@@ -1,8 +1,8 @@
 const MARKER_ROWS = 3;
 const MARKER_COLUMNS = 3;
 const RING_COUNT = 16;
-const MARKER_RADIUS_RATIO = 0.12;
-const MARKER_STRENGTH = 1.20;
+const MARKER_RADIUS_RATIO = 0.11;
+const MARKER_STRENGTH = 1.10;
 const GRID_X = [0.14, 0.50, 0.86];
 const GRID_Y = [0.12, 0.50, 0.88];
 
@@ -452,8 +452,9 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
               if (scale < 0.30 || scale > 3.5) continue;
 
               const expectedRadius = Math.max(8, Math.round(Math.min(inferredWidth, inferredHeight) * MARKER_RADIUS_RATIO)) * scale;
-              const tolerance = Math.max(3, expectedRadius * 0.30);
+              const tolerance = Math.max(3, expectedRadius * 0.35);
               const inliers = [];
+              let radiusError = 0;
               for (const markerId of ids) {
                 const point = predict(transform, markerId);
                 let nearest = null;
@@ -468,10 +469,12 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
                 if (nearest && nearestDistance <= tolerance &&
                     Math.abs(nearest.radius - expectedRadius) <= tolerance) {
                   inliers.push({ ...nearest, id: markerId });
+                  radiusError += Math.abs(nearest.radius - expectedRadius) / expectedRadius;
                 }
               }
 
               if (inliers.length < 4) continue;
+              radiusError /= inliers.length;
               const refined = transform;
 
               let residual = 0;
@@ -481,7 +484,13 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
               }
               residual = Math.sqrt(residual / inliers.length);
               const quality = inliers.reduce((sum, point) => sum + point.score * point.correlation, 0);
-              const rank = inliers.length * 10 + quality - residual * 2;
+              const inputAspect = targetWidth / targetHeight;
+              const aspectMismatch = Math.min(
+                Math.abs(Math.log(aspect / inputAspect)),
+                Math.abs(Math.log(aspect * inputAspect))
+              );
+              const rank = inliers.length * 10 + quality -
+                residual * 2 - radiusError * 8 - aspectMismatch * 25;
 
               if (!best || rank > best.rank) {
                 best = {
