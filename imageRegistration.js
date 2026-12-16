@@ -624,7 +624,6 @@ export async function registerImageFromSyncMarkers({ pixels, width, height, key 
 export async function debugImageRegistration({ pixels, width, height, key }) {
   const size = canonicalSize(width, height);
   const luma = buildCanonicalLuma(pixels, width, height, size.width, size.height);
-  const integral = buildIntegralImage(luma, size.width, size.height);
   const codes = await createMarkerCodes(key);
   const candidateSets = scanMarkerCandidates(luma, size.width, size.height, codes);
   const transform = fitRegisteredTransform(candidateSets, size.width, size.height);
@@ -637,7 +636,7 @@ export async function debugImageRegistration({ pixels, width, height, key }) {
         const centerX = Math.round(GRID_X[column] * (size.width - 1));
         const centerY = Math.round(GRID_Y[row] * (size.height - 1));
         const result = scorePatchAt(
-          integral, size.width, size.height,
+          luma, size.width, size.height,
           centerX, centerY, MARKER_CHIP_SIZE, codes[markerId], false
         );
         positions.push({
