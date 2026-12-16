@@ -244,12 +244,12 @@ function getRepeatCount(frameCount, sampleRate, packetBits) {
   return Math.floor(frameCount / (sampleRate * BLOCK_SECONDS * packetBits));
 }
 
-function getCarrier(cache, seedWords, bitPosition, length, sampleRate, detector) {
-  const cacheKey = bitPosition + ":" + length + ":" + (detector ? "d" : "e");
+function getCarrier(cache, seedWords, sequenceIndex, length, sampleRate, detector) {
+  const cacheKey = sequenceIndex + ":" + length + ":" + (detector ? "d" : "e");
   let carrier = cache.get(cacheKey);
 
   if (!carrier) {
-    carrier = makeCarrier(seedWords, bitPosition, length, sampleRate, detector);
+    carrier = makeCarrier(seedWords, sequenceIndex, length, sampleRate, detector);
     cache.set(cacheKey, carrier);
   }
 
@@ -261,7 +261,7 @@ export async function embedWatermark({
   sampleRate,
   message,
   key,
-  strength = 0.06,
+  strength = 0.03,
   onProgress = () => {}
 }) {
   if (!Array.isArray(channels) || channels.length === 0 || !channels[0]?.length) {
@@ -311,7 +311,7 @@ export async function embedWatermark({
     if (bandRms >= QUIET_FLOOR) {
       const bitPosition = block % packetBits;
       const carrier = getCarrier(
-        carrierCache, seedWords, bitPosition, length, sampleRate, false
+        carrierCache, seedWords, block, length, sampleRate, false
       );
       const bitSign = bits[bitPosition] ? 1 : -1;
       const gain = Math.min(bandRms * strength, MAX_ADDITION_RMS);
@@ -404,7 +404,7 @@ export async function detectWatermark({
       const bitPosition = block % packetBits;
       if (signalEnergy > QUIET_FLOOR * QUIET_FLOOR * length) {
         const reference = getCarrier(
-          carrierCache, seedWords, bitPosition, length, sampleRate, true
+          carrierCache, seedWords, block, length, sampleRate, true
         );
 
         let dot = 0;
