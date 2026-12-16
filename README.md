@@ -1,67 +1,70 @@
 # AudioMark
 
-AudioMark is a free, local-first audio watermarking workbench.
+AudioMark is a free, local-first audio watermarking workbench. It is a file encoder and detector, not a streaming filter.
 
-The intended workflow is simple: select an existing audio file, enter a watermark message, encode it, download the watermarked file, and later detect the watermark from a copy. It is not a streaming filter or a recording application.
+## Current prototype
 
-## Project goals
+The browser prototype uses **additive, keyed direct-sequence spread-spectrum (DSSS)** watermarking:
 
-- File-in / watermarked-file-out encoding.
-- Blind detection: detection must not require the original audio.
-- Short ASCII and UTF-8 watermark messages.
-- Inaudible watermarking with a configurable robustness/quality trade-off.
-- Local processing in the browser; audio should never need to be uploaded.
-- Repeatable tests for MP3/OGG transcoding, resampling, trimming, and acoustic recording.
-- A usable GUI. No command-line steps for normal users.
+1. A printable ASCII message is packed into a fixed-size packet with a synchronization word, version, length, padding, and CRC-16.
+2. A deterministic pseudo-random chip sequence is generated from the user's passphrase.
+3. The sequence is shaped into an audio band and added at a low level to short audio blocks.
+4. The insertion level follows local energy in that band. Very quiet blocks are skipped so the watermark is concentrated in sections where the music is more likely to mask it.
+5. The same packet is repeated throughout the track. The blind detector correlates against the keyed sequences, combines repeated observations, and validates the packet.
 
-## Algorithm strategy
+This is the audio analogue of hiding a tiny visual change in a busy scene: the mark is **added** where the host content can perceptually mask it. It does not replace audio samples with LSB data and does not rely on ultrasonic tones.
 
-The primary candidate is [audiowmark](https://github.com/swesterfeld/audiowmark), an open-source keyed patchwork watermarking implementation. It uses a 128-bit payload, synchronization patterns, interleaving, and forward-error correction. Its documentation reports that watermarks usually survive MP3 or OGG encoding at 128 kbit/s or higher. That is a project-reported result and must be independently tested in AudioMark.
+### Important algorithm qualification
 
-AudioMark should not replace this robust method with LSB replacement or ultrasonic-only marking:
+The current implementation is an experimental **energy-gated masking proxy**, not a complete psychoacoustic model. Band energy is only a rough estimate of masking. A proper production version should calculate time-frequency masking thresholds and shape the added carrier around them.
 
-- LSB changes are fragile under lossy encoding and resampling.
-- Ultrasonic marks can be removed by codec low-pass filtering, playback hardware, microphones, or sample-rate conversion.
-- A/B switching is useful for perceptual comparison, not a robust watermark format.
+Research has demonstrated additive pseudo-random audio watermarks shaped by temporal and frequency masking, including blind detection and resistance to MP3 compression. That research supports the direction, not any performance claim for this prototype:
 
-Other methods may be added as clearly labeled experimental modes, never represented as equally robust without tests.
+- Swanson, Zhu, Tewfik and Boney, *Robust audio watermarking using perceptual masking* (1998): https://doi.org/10.1016/S0165-1684(98)00014-0
+- Cvejic, Keskinarkaus and Seppanen, *Audio watermarking using m-sequences and temporal masking* (2001): https://doi.org/10.1109/ASPAA.2001.969584
+- He and Scordilis, *Efficiently Synchronized Spread-Spectrum Audio Watermarking with Improved Psychoacoustic Model* (2008): https://doi.org/10.1155/2008/251868
 
-## Message format
+## Browser and codec architecture
 
-The primary engine carries 128 bits (16 bytes). AudioMark should accept UTF-8 text and encode messages of up to 16 bytes directly into that payload.
+- No FFmpeg.wasm.
+- No external JavaScript libraries or CDN dependencies.
+- Input decoding uses the browser's native Web Audio `decodeAudioData()` implementation. Supported formats depend on the browser.
+- Output is written directly as 24-bit PCM WAV by AudioMark's own WAV writer.
+- Processing happens locally in the browser. Audio files are not uploaded.
 
-Longer messages need an explicit strategy. The initial design is to derive a 128-bit keyed identifier from the full message and export a small sidecar manifest that maps the identifier to the original text. The detector can recover the identifier from audio alone; recovering the full long message requires the manifest. The interface must explain this instead of pretending the complete text is embedded.
+The prototype does not encode MP3 or OGG itself. To test lossy-codec resilience, export the watermarked WAV, convert a copy to OGG/MP3 using a separate encoder, then open that converted copy in AudioMark's detector.
 
-## Planned architecture
+## Watermark message and key
 
-1. Browser GUI: plain HTML, CSS, and JavaScript.
-2. Audio input/output: local file handling and an initial lossless WAV path.
-3. Watermark engine: investigate an Emscripten/WebAssembly build of audiowmark using its raw-audio input/output interface.
-4. Codec exports: add only after deterministic local tests exist. OGG/MP3 encoding must not silently alter or erase the watermark.
-5. Detector: blind verification using the corresponding secret key.
-6. Test harness: generate watermarked fixtures, transcode them, and measure detection results as well as audio quality.
+- Printable ASCII only.
+- Maximum message: 32 characters (32 bytes).
+- A passphrase is required for both embedding and detection.
+- The message is embedded in the audio packet, not only in file metadata.
+- The passphrase seeds the spread-spectrum sequence. It is not a digital signature, encryption system, or proof of legal ownership.
 
-## Acceptance tests
+The packet is repeated in fixed-duration blocks. The first prototype expects the recording to retain its beginning and original timing. Cropping, time stretching, or large encoder delays may prevent detection.
 
-A release is not "robust" merely because it can decode its own untouched output.
+## Known limitations
 
-At minimum, test:
+- Experimental; not yet benchmarked against OGG/MP3 transcoding.
+- A masking proxy is used instead of a full psychoacoustic model.
+- The current detector expects the file to start at the original beginning. Offset/crop synchronization is future work.
+- Short audio may not contain a complete packet. The current packet duration is about 14.9 seconds.
+- Acoustic speaker-to-microphone recovery is not implemented or claimed.
+- The watermark strength is a quality/robustness trade-off. Listen to the output and test the exact distribution pipeline before relying on it.
 
-- Encode -> detect without modification.
-- Encode -> OGG Vorbis at 128, 192, and 256 kbit/s -> detect.
-- Encode -> MP3 at 128, 192, and 320 kbit/s -> detect.
-- Multiple consecutive lossy transcodes.
-- 44.1 kHz / 48 kHz resampling.
-- Mono conversion, moderate gain changes, and short excerpts.
-- Blind detection without the source file.
-- Listening tests for clicks, stutter, tonal artifacts, and other audible damage.
+## Roadmap
 
-Microphone/speaker loopback is a separate, difficult test category. It must be reported separately and never implied by successful digital transcoding tests.
+- [x] File-in / file-out browser interface.
+- [x] Additive keyed spread-spectrum prototype.
+- [x] Blind detection and packet integrity check.
+- [x] Native browser decoding and custom PCM WAV export; no FFmpeg.wasm.
+- [ ] Automated signal-level tests and audio quality measurements.
+- [ ] True psychoacoustic time-frequency masking model.
+- [ ] Search-based synchronization for encoder delay and cropped excerpts.
+- [ ] Measured OGG Vorbis and MP3 robustness matrix.
+- [ ] Optional OGG/MP3 output using a non-FFmpeg encoder.
 
-## Current status
+## License
 
-Specification stage. No encoder or detector is implemented yet.
-
-## Licensing
-
-The project is intended to be GPL-3.0-or-later. Any integration or port of audiowmark code must preserve its GPL licensing and attribution.
+GPL-3.0-or-later.
