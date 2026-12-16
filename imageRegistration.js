@@ -1,8 +1,8 @@
 const MARKER_ROWS = 3;
 const MARKER_COLUMNS = 3;
 const RING_COUNT = 12;
-const MARKER_RADIUS_RATIO = 0.08;
-const MARKER_STRENGTH = 0.65;
+const MARKER_RADIUS_RATIO = 0.09;
+const MARKER_STRENGTH = 1.10;
 const GRID_X = [0.14, 0.50, 0.86];
 const GRID_Y = [0.12, 0.50, 0.88];
 
@@ -223,7 +223,7 @@ function scoreMarkerAt(luma, width, centerX, centerY, rings, code) {
   return { score, correlation };
 }
 
-function addTopCandidate(list, candidate, limit = 10) {
+function addTopCandidate(list, candidate, limit = 24) {
   list.push(candidate);
   list.sort((a, b) => (b.score * b.correlation) - (a.score * a.correlation));
   if (list.length > limit) list.length = limit;
@@ -303,7 +303,7 @@ function scanMarkerCandidates(luma, width, height, codes) {
   }
 
   return candidates.map((list, markerId) => {
-    const coarse = pruneCandidates(list, 5);
+    const coarse = pruneCandidates(list, 10);
     const refined = [];
 
     for (const candidate of coarse) {
@@ -324,7 +324,7 @@ function scanMarkerCandidates(luma, width, height, codes) {
       }
     }
 
-    return pruneCandidates(refined, 3);
+    return pruneCandidates(refined, 8);
   });
 }
 
@@ -442,7 +442,7 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
                 }
               }
 
-              if (inliers.length < 3) continue;
+              if (inliers.length < 4) continue;
               const refined = transform;
 
               let residual = 0;
