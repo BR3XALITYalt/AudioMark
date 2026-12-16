@@ -10,7 +10,7 @@ if (!globalThis.crypto?.subtle) {
 }
 
 const SAMPLE_RATE = 44100;
-const BLOCK_SECONDS = 512 / 11025;
+const BLOCK_SECONDS = 256 / 11025;
 const PACKET_SECONDS = BLOCK_SECONDS * 320;
 
 function makeFixture(durationSeconds) {
