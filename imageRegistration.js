@@ -3,7 +3,7 @@ const MARKER_COLUMNS = 3;
 const MARKER_GRID_SIZE = 16;
 const MARKER_CHIP_SIZE = 2;
 const MARKER_RADIUS = MARKER_GRID_SIZE * MARKER_CHIP_SIZE / 2;
-const MARKER_STRENGTH = 1.70;
+const MARKER_STRENGTH = 1.60;
 const GRID_X = [0.14, 0.50, 0.86];
 const GRID_Y = [0.12, 0.50, 0.88];
 
@@ -289,8 +289,8 @@ function pruneCandidates(candidates, limit = 4) {
 
 function scanMarkerCandidates(luma, width, height, codes) {
   const candidates = Array.from({ length: codes.length }, () => []);
-  const chipSizes = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5];
-  const step = 2;
+  const chipSizes = [1.5, 2.0, 2.5];
+  const step = 1;
 
   for (const chipSize of chipSizes) {
     const radius = MARKER_GRID_SIZE * chipSize / 2;
