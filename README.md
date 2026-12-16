@@ -37,19 +37,19 @@ The prototype does not encode MP3 or OGG itself. To test lossy-codec resilience,
 ## Watermark message and key
 
 - Printable ASCII only.
-- Maximum message: 32 characters (32 bytes).
+- Maximum message: 32 printable ASCII characters. The packet is sized to the actual message length.
 - A passphrase is required for both embedding and detection.
 - The message is embedded in the audio packet, not only in file metadata.
 - The passphrase seeds the spread-spectrum sequence. It is not a digital signature, encryption system, or proof of legal ownership.
 
-The packet is repeated in fixed-duration blocks. The first prototype expects the recording to retain its beginning and original timing. Cropping, time stretching, or large encoder delays may prevent detection.
+The packet is repeated in fixed-duration blocks. Shorter messages produce shorter packets. The first prototype expects the recording to retain its beginning and original timing. Cropping, time stretching, or large encoder delays may prevent detection.
 
 ## Known limitations
 
 - Experimental; not yet benchmarked against OGG/MP3 transcoding.
 - A masking proxy is used instead of a full psychoacoustic model.
-- The current detector expects the file to start at the original beginning. Offset/crop synchronization is future work.
-- Short audio may not contain a complete packet. The current packet duration is about 7.43 seconds.
+- The detector searches supported packet lengths, but expects the file to start at the original beginning. Offset/crop synchronization is future work.
+- Short audio may not contain a complete packet. Packet duration depends on message length: (8 + message characters) × 8 bits × 512 chips ÷ 11,025 chips/second. For example, a 21-character message needs about 10.8 seconds for one packet.
 - Acoustic speaker-to-microphone recovery is not implemented or claimed.
 - The watermark strength is a quality/robustness trade-off. Listen to the output and test the exact distribution pipeline before relying on it.
 
