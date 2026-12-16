@@ -6,11 +6,11 @@ AudioMark is a free, local-first audio watermarking workbench. It is a file enco
 
 The browser prototype uses **additive, keyed direct-sequence spread-spectrum (DSSS)** watermarking:
 
-1. A printable ASCII message is packed into a fixed-size packet with a synchronization word, version, length, padding, and CRC-16.
+1. A printable ASCII message is packed into a length-matched packet with a 2-byte synchronization word, version, length, and CRC-16.
 2. A deterministic pseudo-random chip sequence is generated from the user's passphrase.
 3. The sequence is shaped into an audio band and added at a low level to short audio blocks.
 4. The insertion level follows local energy in that band. Very quiet blocks are skipped so the watermark is concentrated in sections where the music is more likely to mask it.
-5. The same packet is repeated throughout the track. The blind detector correlates against the keyed sequences, combines repeated observations across complete copies, and validates the packet. Each bit is spread across 512 pseudo-random chips.
+5. The same packet is repeated throughout the track. The blind detector correlates against the keyed sequences, combines repeated observations across complete copies, and validates the packet. Each bit is spread across 512 pseudo-random chips. The shorter 2-byte synchronization word keeps packet overhead low while CRC-16 checks the recovered payload.
 
 This is the audio analogue of hiding a tiny visual change in a busy scene: the mark is **added** where the host content can perceptually mask it. It does not replace audio samples with LSB data and does not rely on ultrasonic tones.
 
@@ -49,7 +49,7 @@ The packet is repeated in fixed-duration blocks. Shorter messages produce shorte
 - Experimental; not yet benchmarked against OGG/MP3 transcoding.
 - A masking proxy is used instead of a full psychoacoustic model.
 - The detector searches supported packet lengths, but expects the file to start at the original beginning. Offset/crop synchronization is future work.
-- Short audio may not contain a complete packet. Packet duration depends on message length: (8 + message characters) × 8 bits × 512 chips ÷ 14,700 chips/second. For example, a 10-character message needs about 5.0 seconds per packet. A 12-second clip can carry two complete copies.
+- Short audio may not contain a complete packet. Packet duration depends on message length: (8 + message characters) × 8 bits × 512 chips ÷ 11,025 chips/second. For example, a 10-character message needs about 5.9 seconds per packet. A 12-second clip can carry two complete copies.
 - Acoustic speaker-to-microphone recovery is not implemented or claimed.
 - The default embedding strength is 0.030, with a maximum addition RMS of 0.004. The watermark strength is a quality/robustness trade-off. Listen to the output and test the exact distribution pipeline before relying on it.
 
