@@ -104,28 +104,53 @@ function makeRandom(seedBytes) {
   return { next };
 }
 
-async function createLayerPlans(key, gridWidth, gridHeight) {
+async function createLayerPlans(key, gridWidth, gridHeight, reserveSyncMarkers = true) {
   if (!globalThis.crypto?.subtle) {
     throw new Error("Web Crypto is unavailable. Open AudioMark over HTTPS or localhost.");
   }
 
   const plans = {};
+  const reservedMask = reserveSyncMarkers
+    ? createImageSyncMask(gridWidth, gridHeight)
+    : null;
+
   for (const layer of LAYERS) {
     const columns = Math.floor(gridWidth / layer.size);
     const rows = Math.floor(gridHeight / layer.size);
-    const cellCount = columns * rows;
-    const repeats = Math.min(layer.maxRepeats, Math.floor(cellCount / MAX_PACKET_BITS));
+    const availablePositions = [];
+
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < columns; x++) {
+        let reserved = false;
+        if (reservedMask) {
+          for (let py = y * layer.size; py < Math.min(gridHeight, (y + 1) * layer.size) && !reserved; py++) {
+            for (let px = x * layer.size; px < Math.min(gridWidth, (x + 1) * layer.size); px++) {
+              if (reservedMask[py * gridWidth + px]) {
+                reserved = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!reserved) availablePositions.push(y * columns + x);
+      }
+    }
+
+    const repeats = Math.min(
+      layer.maxRepeats,
+      Math.floor(availablePositions.length / MAX_PACKET_BITS)
+    );
 
     if (repeats < 3) {
       throw new Error("The image is too small for all three watermark scales. Use a larger image or a less extreme aspect ratio.");
     }
 
-    const label = "AudioMark-Multiscale-Pixels-v4:" +
+    const label = (reserveSyncMarkers ? "AudioMark-Multiscale-Pixels-v6:" : "AudioMark-Multiscale-Pixels-v4:") +
       layer.id + ":" + gridWidth + "x" + gridHeight;
     const material = new TextEncoder().encode(key + "\u0000" + label);
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", material));
     const random = makeRandom(digest);
-    const order = Array.from({ length: cellCount }, (_, index) => index);
+    const order = availablePositions;
 
     for (let i = order.length - 1; i > 0; i--) {
       const j = random.next() % (i + 1);
@@ -420,11 +445,14 @@ function measureRegion(pixels, width, height, originX, originY, regionWidth, reg
   return { scores, gridWidth: size.width, gridHeight: size.height };
 }
 
-async function getPlansForRegion(key, regionWidth, regionHeight, cache) {
+async function getPlansForRegion(key, regionWidth, regionHeight, cache, reserveSyncMarkers = true) {
   const size = getCanonicalSize(regionWidth, regionHeight);
-  const cacheKey = size.width + "x" + size.height;
+  const cacheKey = size.width + "x" + size.height +
+    (reserveSyncMarkers ? ":sync" : ":legacy");
   if (!cache.has(cacheKey)) {
-    cache.set(cacheKey, createLayerPlans(key, size.width, size.height));
+    cache.set(cacheKey, createLayerPlans(
+      key, size.width, size.height, reserveSyncMarkers
+    ));
   }
   return { size, plans: await cache.get(cacheKey) };
 }
@@ -515,12 +543,28 @@ export async function detectImageWatermark({ pixels, width, height, key, searchS
   if (!key || key.length < 4) throw new Error("Enter the same passphrase used during encoding.");
 
   const cache = new Map();
-  const directPlanSet = await getPlansForRegion(key, width, height, cache);
+  const directPlanSet = await getPlansForRegion(
+    key, width, height, cache, true
+  );
   const direct = await decodeRegion(
     pixels, width, height, 0, 0, width, height,
     directPlanSet.plans
   );
   if (direct) return direct;
+
+  // Older v4/v5 files did not reserve synchronization marker coordinates
+  // and therefore require the original all-pixel carrier plan.
+  const legacyPlanSet = await getPlansForRegion(
+    key, width, height, cache, false
+  );
+  const legacyDirect = await decodeRegion(
+    pixels, width, height, 0, 0, width, height,
+    legacyPlanSet.plans
+  );
+  if (legacyDirect) {
+    legacyDirect.syncMarkers = false;
+    return legacyDirect;
+  }
 
   if (searchScreenshot) {
     const registered = await registerImageFromSyncMarkers({
@@ -529,7 +573,7 @@ export async function detectImageWatermark({ pixels, width, height, key, searchS
 
     if (registered) {
       const registeredPlanSet = await getPlansForRegion(
-        key, registered.width, registered.height, cache
+        key, registered.width, registered.height, cache, true
       );
       const decoded = await decodeRegion(
         registered.pixels,
