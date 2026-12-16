@@ -523,13 +523,13 @@ export async function debugImageRegistration({ pixels, width, height, key }) {
   return {
     size,
     candidateCounts: candidateSets.map(list => list.length),
-    bestCandidates: candidateSets.map(list => list[0] ? {
-      x: list[0].x,
-      y: list[0].y,
-      radius: list[0].radius,
-      score: Number(list[0].score.toFixed(4)),
-      correlation: Number(list[0].correlation.toFixed(4))
-    } : null),
+    bestCandidates: candidateSets.map(list => list.map(candidate => ({
+      x: candidate.x,
+      y: candidate.y,
+      radius: candidate.radius,
+      score: Number(candidate.score.toFixed(4)),
+      correlation: Number(candidate.correlation.toFixed(4))
+    }))),
     transform: transform ? {
       width: transform.width,
       height: transform.height,
