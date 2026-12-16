@@ -503,14 +503,16 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
                 let nearest = null;
                 let nearestDistance = Infinity;
                 for (const candidate of candidateSets[markerId].slice(0, 48)) {
+                  const radiusDifference = Math.abs(candidate.radius - expectedRadius);
+                  if (radiusDifference > tolerance) continue;
+
                   const distance = Math.hypot(candidate.x - point.x, candidate.y - point.y);
-                  if (distance < nearestDistance) {
+                  if (distance <= tolerance && distance < nearestDistance) {
                     nearestDistance = distance;
                     nearest = candidate;
                   }
                 }
-                if (nearest && nearestDistance <= tolerance &&
-                    Math.abs(nearest.radius - expectedRadius) <= tolerance) {
+                if (nearest) {
                   inliers.push({ ...nearest, id: markerId });
                   radiusError += Math.abs(nearest.radius - expectedRadius) / expectedRadius;
                 }
