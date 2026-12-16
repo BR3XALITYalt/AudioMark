@@ -33,7 +33,7 @@
 
     <section class="panel tab-panel" id="encode-panel" role="tabpanel" aria-labelledby="encode-tab">
       <h2>Embed a watermark</h2>
-      <p class="intro">Add a keyed signature to the selected media. Audio exports as WAV; images export as PNG.</p>
+      <p class="intro">Add a keyed signature to the selected media. Audio exports as WAV; images can export as PNG or JPEG.</p>
 
       <label for="watermark-message">Watermark message</label>
       <input id="watermark-message" type="text" maxlength="32" autocomplete="off"
@@ -52,7 +52,22 @@
         <input id="strength" type="range" min="0.006" max="0.120" step="0.001" value="0.120">
         <p class="hint">Higher values may improve detection but increase the chance of audible artifacts.</p>
       </div>
-      <p class="hint image-note">Image watermarks are stored in low-order RGB pixel bits. The output is PNG; JPEG recompression, resizing, or editing can destroy the watermark.</p>
+      <p class="hint image-note">Image watermarks use repeated, keyed low-frequency blocks designed to tolerate moderate resizing and lossy encoding. BitChat and screenshot survival are test targets, not guarantees.</p>
+
+      <div id="image-export-controls" hidden>
+        <label for="image-format">Image export format</label>
+        <select id="image-format">
+          <option value="image/png">PNG - lossless</option>
+          <option value="image/jpeg">JPEG - lossy</option>
+        </select>
+        <div id="jpeg-quality-control" hidden>
+          <div class="range-row">
+            <label for="jpeg-quality">JPEG quality</label>
+            <output id="jpeg-quality-value" for="jpeg-quality">90%</output>
+          </div>
+          <input id="jpeg-quality" type="range" min="0.55" max="0.98" step="0.01" value="0.90">
+        </div>
+      </div>
 
       <button id="encode-button" type="button">Embed watermark and export</button>
       <progress id="encode-progress" max="100" value="0"></progress>
@@ -66,7 +81,7 @@
     <section class="panel tab-panel" id="decode-panel" role="tabpanel"
       aria-labelledby="decode-tab" hidden>
       <h2>Detect a watermark</h2>
-      <p class="intro">Select an original or converted copy. Detection is blind and does not need the source file.</p>
+      <p class="intro">Select an original or converted copy. For a screenshot of a chat, crop to the image preview itself before detection.</p>
 
       <label for="detect-key">Watermark passphrase</label>
       <input id="detect-key" type="password" autocomplete="off"
@@ -80,7 +95,7 @@
 
     <section class="notes" aria-labelledby="about-heading">
       <h2 id="about-heading">How it works</h2>
-      <p>AudioMark encodes audio messages into keyed packets, then spreads each bit across a pseudo-random, band-limited carrier. The carrier is added at a low level, with its strength adjusted according to local energy in the selected frequency band so the music is more likely to mask it. For images, keyed packet bits are distributed across RGB pixel least-significant bits with three copies per bit. Audio and image watermarks use separate methods and have different resilience characteristics.</p>
+      <p>AudioMark encodes audio messages into keyed packets, then spreads each bit across a pseudo-random, band-limited carrier. The carrier is added at a low level, with its strength adjusted according to local energy in the selected frequency band so the music is more likely to mask it. For images, packet bits are embedded as repeated low-frequency block patterns at keyed positions distributed across the image. Audio and image watermarks use separate methods and have different resilience characteristics.</p>
     </section>
 
     <footer>
