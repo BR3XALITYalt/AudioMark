@@ -388,7 +388,7 @@ function fitAffineLeastSquares(points) {
   const normal = [
     [0, 0, 0],
     [0, 0, 0],
-    [0, 0, points.length]
+    [0, 0, 0]
   ];
   const rhsX = [0, 0, 0];
   const rhsY = [0, 0, 0];
