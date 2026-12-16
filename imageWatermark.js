@@ -5,8 +5,8 @@ import {
 
 const MAX_MESSAGE_BYTES = 12;
 const MAGIC = [0x41, 0x4d, 0x49, 0x4d];
-const VERSION = 5;
-const LEGACY_VERSION = 4;
+const VERSION = 6;
+const LEGACY_VERSIONS = new Set([4, 5]);
 const MAX_PACKET_BITS = (8 + MAX_MESSAGE_BYTES) * 8;
 const CANONICAL_MAX_DIMENSION = 512;
 const MIN_IMAGE_DIMENSION = 224;
@@ -351,7 +351,7 @@ function makeBitReaders(scoreSets) {
 function parseHeader(bitReader) {
   const header = readBytes(bitReader, 6);
   if (!MAGIC.every((value, index) => header[index] === value) ||
-      (header[4] !== VERSION && header[4] !== LEGACY_VERSION) || header[5] < 1 || header[5] > MAX_MESSAGE_BYTES) {
+      (header[4] !== VERSION && !LEGACY_VERSIONS.has(header[4])) || header[5] < 1 || header[5] > MAX_MESSAGE_BYTES) {
     return null;
   }
   return header[5];
