@@ -542,6 +542,7 @@ export async function embedImageWatermark({ pixels, width, height, message, key 
 
   const syncMarkers = await embedImageSyncMarkers({
     pixels: output,
+    originalPixels: pixels,
     width,
     height,
     gridWidth: grid.width,
