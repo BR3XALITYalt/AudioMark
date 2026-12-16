@@ -466,7 +466,7 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
   // Broad triangles constrain rotation, scale and reflection more accurately.
   // Keep a few alternatives so partial crops can still register.
   triplets.sort((a, b) => b.area - a.area);
-  for (const triplet of triplets.slice(0, 48)) {
+  for (const triplet of triplets.slice(0, 84)) {
         const selectedIds = triplet.ids;
         const first = candidateSets[selectedIds[0]].slice(0, 24);
         const second = candidateSets[selectedIds[1]].slice(0, 24);
