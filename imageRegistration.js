@@ -1,7 +1,7 @@
 const MARKER_ROWS = 3;
 const MARKER_COLUMNS = 3;
-const RING_COUNT = 12;
-const MARKER_RADIUS_RATIO = 0.09;
+const RING_COUNT = 16;
+const MARKER_RADIUS_RATIO = 0.12;
 const MARKER_STRENGTH = 1.20;
 const GRID_X = [0.14, 0.50, 0.86];
 const GRID_Y = [0.12, 0.50, 0.88];
@@ -50,7 +50,7 @@ async function createMarkerCodes(key) {
 
   const codes = [];
   for (const value of candidates) {
-    if (codes.every(code => hammingDistance(code, value) >= 4)) {
+    if (codes.every(code => hammingDistance(code, value) >= 6)) {
       codes.push(value);
       if (codes.length === MARKER_ROWS * MARKER_COLUMNS) break;
     }
@@ -265,11 +265,11 @@ function pruneCandidates(candidates, limit = 4) {
 
 function scanMarkerCandidates(luma, width, height, codes) {
   const minDimension = Math.min(width, height);
-  const minRadius = Math.max(8, Math.round(minDimension * 0.04));
-  const maxRadius = Math.min(48, Math.round(minDimension * 0.14));
+  const minRadius = Math.max(10, Math.round(minDimension * 0.08));
+  const maxRadius = Math.min(56, Math.round(minDimension * 0.16));
   const candidates = Array.from({ length: codes.length }, () => []);
 
-  for (let radius = minRadius; radius <= maxRadius; radius += 2) {
+  for (let radius = minRadius; radius <= maxRadius; radius += 1) {
     const rings = makeRingOffsets(radius, width);
     const margin = radius + 1;
     for (let y = margin; y < height - margin; y += 4) {
@@ -452,7 +452,7 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
               if (scale < 0.30 || scale > 3.5) continue;
 
               const expectedRadius = Math.max(8, Math.round(Math.min(inferredWidth, inferredHeight) * MARKER_RADIUS_RATIO)) * scale;
-              const tolerance = Math.max(4, expectedRadius * 0.55);
+              const tolerance = Math.max(3, expectedRadius * 0.30);
               const inliers = [];
               for (const markerId of ids) {
                 const point = predict(transform, markerId);
