@@ -444,9 +444,9 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
   triplets.sort((a, b) => b.area - a.area);
   for (const triplet of triplets.slice(0, 48)) {
         const selectedIds = triplet.ids;
-        const first = candidateSets[selectedIds[0]].slice(0, 12);
-        const second = candidateSets[selectedIds[1]].slice(0, 12);
-        const third = candidateSets[selectedIds[2]].slice(0, 12);
+        const first = candidateSets[selectedIds[0]].slice(0, 24);
+        const second = candidateSets[selectedIds[1]].slice(0, 24);
+        const third = candidateSets[selectedIds[2]].slice(0, 24);
 
         for (const a of first) {
           for (const b of second) {
