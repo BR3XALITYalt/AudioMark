@@ -20,13 +20,14 @@ This is the audio analogue of hiding a tiny visual change in a busy scene: the m
 
 ### Image watermarking
 
-Images use an invisible, keyed **three-scale pixel carrier**:
+Images use an invisible, keyed **multi-scale pixel carrier with geometric synchronization**:
 
 1. A printable ASCII message is packed with a format marker, version, length, and CRC-16.
-2. The strongest layer makes tiny luminance adjustments at the 1×1 pixel scale. A weaker layer spreads the same packet across 2×2 blocks, and the weakest layer repeats it across 4×4 blocks.
-3. Each layer uses a passphrase-derived position order and polarity sequence. The decoder measures local contrast, combines the three layers, and uses the coarser layers as redundant observations when the pixel layer has been damaged.
-4. The adjustments are distributed across the image and kept at low intensity. There is no geometric overlay, triangle, grid, text, or intentionally visible pattern.
-5. Image output supports PNG or JPEG. JPEG quality is adjustable; the default is 85 to match BitChat Android's outgoing-image encoder.
+2. The strongest payload layer makes tiny luminance adjustments at the 1×1 pixel scale. A weaker layer spreads the same packet across 2×2 blocks, and the weakest layer repeats it across 4×4 blocks.
+3. Nine keyed, low-amplitude radial reference markers are distributed across a 3×3 normalized-position layout. They are encoded as subtle pixel-luminance changes, not visible QR squares, logos, borders, or overlays.
+4. The decoder searches for marker identities, estimates the image-to-input transform, and reconstructs the original coordinate frame before reading the payload. This registration estimates scale, rotation, reflection, and translation. It can also recover an image shown inside a larger screenshot when enough markers remain visible.
+5. The coarse 2×2 and 4×4 payload layers provide redundant observations when the primary pixel layer has been damaged. All marker adjustments are constrained so the combined channel change stays within four levels of the source image.
+6. Image output supports PNG or JPEG. JPEG quality is adjustable; the default is 85 to match BitChat Android's outgoing-image encoder.
 
 The current carrier capacity supports image messages up to **12 printable ASCII characters**. Audio messages retain the separate 32-character limit. The method is experimental: perceptual distortion and survival depend on image content and the exact resize/compression pipeline.
 
@@ -68,7 +69,7 @@ The audio packet is repeated in fixed-duration blocks. Shorter messages produce 
 - Audio uses a masking proxy instead of a full psychoacoustic model.
 - The audio detector searches supported packet lengths, but expects the file to start at the original beginning. Offset/crop synchronization is future work.
 - Image watermarking uses three low-strength spatial scales: strongest at 1×1 pixels, weaker at 2×2 blocks, and weakest at 4×4 blocks. The two coarser layers provide redundant observations. Image messages are limited to 12 characters by carrier capacity.
-- Screenshot detection searches large insets with an aspect ratio close to the screenshot. Screenshots with a small, heavily cropped, rotated, or perspective-distorted attachment may not be found.
+- Version 5 uses invisible 3×3 reference markers for affine registration. Rotation, uniform scale, reflection, and translation are estimated from marker identities and positions. At least three non-collinear markers must remain detectable; severe cropping, perspective warping, or aggressive recompression can still prevent recovery.
 - Automated Pillow tests exercise the Android-equivalent 224 × 512 JPEG quality-85 pipeline and a simulated 475 × 1,085 in-chat preview inside a 674 × 1,536 screenshot. This is a reproducible simulation, not a test executed inside the BitChat app itself.
 - Short audio may not contain a complete packet. Packet duration depends on message length: (6 + message characters) × 8 bits × 512 chips ÷ 11,025 chips/second. For example, a 10-character message needs about 5.9 seconds per packet. A 12-second clip can carry two complete copies.
 - Acoustic speaker-to-microphone recovery is not implemented or claimed.
@@ -78,7 +79,7 @@ The audio packet is repeated in fixed-duration blocks. Shorter messages produce 
 
 - [x] Shared media picker and separate Encode / Decode tabs.
 - [x] Audio additive keyed spread-spectrum prototype.
-- [x] Keyed, visually subtle multi-scale pixel watermark with PNG/JPEG export.
+- [x] Keyed, visually subtle multi-scale pixel watermark with PNG/JPEG export and invisible geometric registration.
 - [x] Automated BitChat Android JPEG quality-85 and screenshot-survival tests.
 - [x] Blind detection and packet integrity checks.
 - [x] Native browser decoding and custom PCM WAV export; no FFmpeg.wasm.
