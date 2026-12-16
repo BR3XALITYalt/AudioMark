@@ -38,7 +38,7 @@
       <label for="watermark-message">Watermark message</label>
       <input id="watermark-message" type="text" maxlength="32" autocomplete="off"
         spellcheck="false" placeholder="Property Of blablabla">
-      <p class="hint"><span id="message-count">0 / 32 characters</span>. Printable ASCII only. Shorter messages require less audio.</p>
+      <p class="hint"><span id="message-count">0 / 32 characters</span>. Printable ASCII only. Image messages are limited to 12 characters; audio messages support 32.</p>
 
       <label for="watermark-key">Watermark passphrase</label>
       <input id="watermark-key" type="password" autocomplete="off" placeholder="Enter a passphrase">
@@ -52,20 +52,20 @@
         <input id="strength" type="range" min="0.006" max="0.120" step="0.001" value="0.120">
         <p class="hint">Higher values may improve detection but increase the chance of audible artifacts.</p>
       </div>
-      <p class="hint image-note">Image watermarks use repeated, keyed low-frequency blocks designed to tolerate moderate resizing and lossy encoding. BitChat and screenshot survival are test targets, not guarantees.</p>
+      <p class="hint image-note">Images use a keyed Sierpiński-triangle carrier with three spatial copies per bit. The 12-character image limit keeps enough carrier blocks for redundancy. JPEG quality 85 matches BitChat Android's current outgoing-image setting.</p>
 
       <div id="image-export-controls" hidden>
         <label for="image-format">Image export format</label>
         <select id="image-format">
+          <option value="image/jpeg">JPEG - BitChat compatible</option>
           <option value="image/png">PNG - lossless</option>
-          <option value="image/jpeg">JPEG - lossy</option>
         </select>
         <div id="jpeg-quality-control" hidden>
           <div class="range-row">
             <label for="jpeg-quality">JPEG quality</label>
-            <output id="jpeg-quality-value" for="jpeg-quality">90%</output>
+            <output id="jpeg-quality-value" for="jpeg-quality">85%</output>
           </div>
-          <input id="jpeg-quality" type="range" min="0.55" max="0.98" step="0.01" value="0.90">
+          <input id="jpeg-quality" type="range" min="0.55" max="0.98" step="0.01" value="0.85">
         </div>
       </div>
 
@@ -81,7 +81,7 @@
     <section class="panel tab-panel" id="decode-panel" role="tabpanel"
       aria-labelledby="decode-tab" hidden>
       <h2>Detect a watermark</h2>
-      <p class="intro">Select an original or converted copy. For a screenshot of a chat, crop to the image preview itself before detection.</p>
+      <p class="intro">Select an original, BitChat-transferred image, or full chat screenshot. The detector searches for a large embedded image preview inside screenshots.</p>
 
       <label for="detect-key">Watermark passphrase</label>
       <input id="detect-key" type="password" autocomplete="off"
@@ -95,7 +95,7 @@
 
     <section class="notes" aria-labelledby="about-heading">
       <h2 id="about-heading">How it works</h2>
-      <p>AudioMark encodes audio messages into keyed packets, then spreads each bit across a pseudo-random, band-limited carrier. The carrier is added at a low level, with its strength adjusted according to local energy in the selected frequency band so the music is more likely to mask it. For images, packet bits are embedded as repeated low-frequency block patterns at keyed positions distributed across the image. Audio and image watermarks use separate methods and have different resilience characteristics.</p>
+      <p>AudioMark encodes audio messages into keyed packets, then spreads each bit across a pseudo-random, band-limited carrier. The carrier is added at a low level, with its strength adjusted according to local energy in the selected frequency band so the music is more likely to mask it. For images, packet bits are embedded in two orthogonal low-frequency carriers at each node of a keyed Sierpiński triangle, with three repeated copies per bit. Detection can search large screenshot regions for the embedded image. Audio and image watermarks use separate methods and have different resilience characteristics.</p>
     </section>
 
     <footer>
