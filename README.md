@@ -59,7 +59,8 @@ The packet is repeated in fixed-duration blocks. The first prototype expects the
 - [x] Additive keyed spread-spectrum prototype.
 - [x] Blind detection and packet integrity check.
 - [x] Native browser decoding and custom PCM WAV export; no FFmpeg.wasm.
-- [ ] Automated signal-level tests and audio quality measurements.
+- [x] Automated clean round-trip, wrong-key, and WAV-header test harness (CI result pending).
+- [ ] Broader signal-quality measurements and listening tests.
 - [ ] True psychoacoustic time-frequency masking model.
 - [ ] Search-based synchronization for encoder delay and cropped excerpts.
 - [ ] Measured OGG Vorbis and MP3 robustness matrix.
