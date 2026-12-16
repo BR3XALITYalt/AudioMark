@@ -446,6 +446,62 @@ async function searchScreenshotRegion(pixels, width, height, key, cache) {
   const aspect = width / height;
   const fractions = [0.705, 0.70, 0.71, 0.69, 0.715, 0.685, 0.72, 0.675, 0.725, 0.65, 0.75, 0.60, 0.80, 0.55, 0.85, 0.90, 0.95];
 
+  // BitChat's portrait preview is commonly centered and keeps its own aspect
+  // ratio, which can differ slightly from the full screenshot's ratio.
+  // Check that likely placement at fine vertical resolution before doing
+  // the broader coarse search below.
+  const centeredWidth = Math.round(width * fractions[0]);
+  const centeredHeight = Math.round(centeredWidth / aspect) + 3;
+
+  if (centeredWidth >= MIN_IMAGE_DIMENSION &&
+      centeredHeight >= MIN_IMAGE_DIMENSION &&
+      centeredWidth <= width && centeredHeight <= height) {
+    const x = Math.floor((width - centeredWidth) / 2);
+    const maxY = height - centeredHeight;
+    const { plans } = await getPlansForRegion(key, centeredWidth, centeredHeight, cache);
+
+    for (let y = 0; y <= maxY; y += 2) {
+      const headerFound = await decodeRegion(
+        pixels, width, height, x, y, centeredWidth, centeredHeight,
+        plans, true
+      );
+      if (!headerFound) continue;
+
+      const decoded = await decodeRegion(
+        pixels, width, height, x, y, centeredWidth, centeredHeight,
+        plans, false
+      );
+      if (decoded) {
+        decoded.screenshotCrop = {
+          x, y, width: centeredWidth, height: centeredHeight
+        };
+        return decoded;
+      }
+    }
+
+    // Repeat the same scan on odd rows so the preview's top edge need not
+    // align to an even screenshot coordinate.
+    for (let y = 1; y <= maxY; y += 2) {
+      const headerFound = await decodeRegion(
+        pixels, width, height, x, y, centeredWidth, centeredHeight,
+        plans, true
+      );
+      if (!headerFound) continue;
+
+      const decoded = await decodeRegion(
+        pixels, width, height, x, y, centeredWidth, centeredHeight,
+        plans, false
+      );
+      if (decoded) {
+        decoded.screenshotCrop = {
+          x, y, width: centeredWidth, height: centeredHeight
+        };
+        return decoded;
+      }
+    }
+  }
+
+  // Fallback for previews that are not centered or use a different layout.
   for (const fraction of fractions) {
     const cropWidth = Math.round(width * fraction);
     const cropHeight = Math.round(cropWidth / aspect);
