@@ -561,3 +561,32 @@ export async function registerImageFromSyncMarkers({ pixels, width, height, key 
     position: { x: transform.tx, y: transform.ty }
   };
 }
+
+
+export async function debugImageRegistration({ pixels, width, height, key }) {
+  const size = canonicalSize(width, height);
+  const luma = buildCanonicalLuma(pixels, width, height, size.width, size.height);
+  const codes = await createMarkerCodes(key);
+  const candidateSets = scanMarkerCandidates(luma, size.width, size.height, codes);
+  const transform = fitRegisteredTransform(candidateSets, size.width, size.height);
+  return {
+    size,
+    candidates: candidateSets.map(list => list.slice(0, 12).map(candidate => ({
+      x: candidate.x,
+      y: candidate.y,
+      radius: candidate.radius,
+      score: Number(candidate.score.toFixed(3)),
+      correlation: Number(candidate.correlation.toFixed(3))
+    }))),
+    transform: transform ? {
+      width: transform.width,
+      height: transform.height,
+      scale: transform.scale,
+      rotationDegrees: transform.rotationDegrees,
+      mirrored: transform.mirrored,
+      markersUsed: transform.markersUsed,
+      residual: transform.residual,
+      rank: transform.rank
+    } : null
+  };
+}
