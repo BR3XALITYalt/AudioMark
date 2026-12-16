@@ -1,8 +1,8 @@
 const MARKER_ROWS = 3;
 const MARKER_COLUMNS = 3;
 const RING_COUNT = 16;
-const MARKER_RADIUS_RATIO = 0.11;
-const MARKER_STRENGTH = 1.10;
+const MARKER_RADIUS_RATIO = 0.12;
+const MARKER_STRENGTH = 1.15;
 const GRID_X = [0.14, 0.50, 0.86];
 const GRID_Y = [0.12, 0.50, 0.88];
 
@@ -503,7 +503,7 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
                 }
               }
 
-              if (inliers.length < 4) continue;
+              if (inliers.length < 5) continue;
               radiusError /= inliers.length;
               const refined = fitAffineLeastSquares(inliers) || transform;
               const refinedNormX = Math.hypot(refined.a, refined.c);
