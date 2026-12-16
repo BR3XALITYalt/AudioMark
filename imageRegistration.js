@@ -216,7 +216,9 @@ function scorePatchAt(integral, width, height, centerX, centerY, chipSize, code,
   const sampleStep = coarse ? 2 : 1;
   const values = [];
   const signs = [];
-  let sum = 0;
+  const coordinates = [];
+  const normal = [[0,0,0],[0,0,0],[0,0,0]];
+  const rhs = [0,0,0];
 
   for (let row = 0; row < chipsPerAxis; row += sampleStep) {
     for (let column = 0; column < chipsPerAxis; column += sampleStep) {
@@ -226,17 +228,27 @@ function scorePatchAt(integral, width, height, centerX, centerY, chipSize, code,
       const y1 = y0 + chipSize;
       const average = rectangleSum(integral, stride, x0, y0, x1, y1) /
         (chipSize * chipSize);
+      const u = (2 * column / (chipsPerAxis - 1)) - 1;
+      const v = (2 * row / (chipsPerAxis - 1)) - 1;
+      const basis = [1, u, v];
       values.push(average);
       signs.push(code[row * chipsPerAxis + column]);
-      sum += average;
+      coordinates.push(basis);
+      for (let i = 0; i < 3; i++) {
+        rhs[i] += basis[i] * average;
+        for (let j = 0; j < 3; j++) normal[i][j] += basis[i] * basis[j];
+      }
     }
   }
 
-  const mean = sum / values.length;
+  const trend = solve3(normal, rhs);
+  if (!trend) return { score: 0, correlation: 0 };
   let dot = 0;
   let energy = 0;
   for (let i = 0; i < values.length; i++) {
-    const residual = values[i] - mean;
+    const basis = coordinates[i];
+    const predicted = trend[0] + trend[1] * basis[1] + trend[2] * basis[2];
+    const residual = values[i] - predicted;
     dot += residual * signs[i];
     energy += residual * residual;
   }
