@@ -64,44 +64,75 @@ function gcd(a, b) {
   return a;
 }
 
+function countOpaquePixels(pixels, width, height) {
+  let count = 0;
+  for (let pixel = 0; pixel < width * height; pixel++) {
+    if (pixels[pixel * 4 + 3] === 255) count++;
+  }
+  return count;
+}
+
 async function makePermutation(key, width, height) {
   if (!globalThis.crypto?.subtle) {
     throw new Error("Web Crypto is unavailable. Open AudioMark over HTTPS or localhost.");
   }
 
-  const totalSlots = width * height * 3;
+  const totalPixels = width * height;
   const material = new TextEncoder().encode(
     key + "\u0000" + width + "x" + height + "\u0000AudioMark-Image-v1"
   );
   const digest = await crypto.subtle.digest("SHA-256", material);
   const view = new DataView(digest);
 
-  const start = view.getUint32(0, true) % totalSlots;
-  let step = view.getUint32(4, true) % totalSlots || 1;
-  while (gcd(step, totalSlots) !== 1) {
-    step = (step + 1) % totalSlots || 1;
+  const start = view.getUint32(0, true) % totalPixels;
+  let step = view.getUint32(4, true) % totalPixels || 1;
+  while (gcd(step, totalPixels) !== 1) {
+    step = (step + 1) % totalPixels || 1;
   }
 
-  return { start, step, totalSlots };
+  return { start, step, totalPixels };
 }
 
-function dataIndexForSlot(slot) {
-  return Math.floor(slot / 3) * 4 + (slot % 3);
-}
+function createRgbSlotIterator(pixels, permutation) {
+  let cursor = 0;
+  let pixel = -1;
+  let channel = 3;
 
-function slotFor(permutation, ordinal) {
-  return (permutation.start + ordinal * permutation.step) % permutation.totalSlots;
+  return {
+    next() {
+      if (channel >= 3) {
+        let found = false;
+        while (cursor < permutation.totalPixels) {
+          const candidate =
+            (permutation.start + cursor * permutation.step) % permutation.totalPixels;
+          cursor++;
+
+          if (pixels[candidate * 4 + 3] === 255) {
+            pixel = candidate;
+            channel = 0;
+            found = true;
+            break;
+          }
+        }
+
+        if (!found) {
+          throw new Error("The image does not contain enough fully opaque pixels.");
+        }
+      }
+
+      return pixel * 4 + channel++;
+    }
+  };
 }
 
 function readBytes(pixels, permutation, byteCount) {
   const bytes = new Uint8Array(byteCount);
+  const slots = createRgbSlotIterator(pixels, permutation);
 
   for (let bitIndex = 0; bitIndex < byteCount * 8; bitIndex++) {
     let ones = 0;
     for (let copy = 0; copy < COPIES_PER_BIT; copy++) {
-      const ordinal = bitIndex * COPIES_PER_BIT + copy;
-      const pixelIndex = dataIndexForSlot(slotFor(permutation, ordinal));
-      ones += pixels[pixelIndex] & 1;
+      ones += pixels[slots.next()] & 1;
     }
     const bit = ones >= 2 ? 1 : 0;
     bytes[Math.floor(bitIndex / 8)] |= bit << (7 - (bitIndex % 8));
@@ -111,7 +142,10 @@ function readBytes(pixels, permutation, byteCount) {
 }
 
 function validateImage(pixels, width, height) {
-  if (!(pixels instanceof Uint8Array) || pixels.length !== width * height * 4) {
+  const isPixelArray =
+    pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray;
+
+  if (!isPixelArray || pixels.length !== width * height * 4) {
     throw new Error("The selected image does not contain usable pixel data.");
   }
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
@@ -127,20 +161,21 @@ export async function embedImageWatermark({ pixels, width, height, message, key 
 
   const packet = createPacket(message);
   const bits = toBits(packet);
+  const opaquePixels = countOpaquePixels(pixels, width, height);
+  const availableSlots = opaquePixels * 3;
   const requiredSlots = bits.length * COPIES_PER_BIT;
-  const totalSlots = width * height * 3;
 
-  if (requiredSlots > totalSlots) {
-    throw new Error("This image is too small for the watermark. Use a larger image.");
+  if (requiredSlots > availableSlots) {
+    throw new Error("This image is too small or does not have enough opaque pixels for the watermark.");
   }
 
   const permutation = await makePermutation(key, width, height);
+  const slots = createRgbSlotIterator(pixels, permutation);
   const output = new Uint8ClampedArray(pixels);
 
   for (let bitIndex = 0; bitIndex < bits.length; bitIndex++) {
     for (let copy = 0; copy < COPIES_PER_BIT; copy++) {
-      const ordinal = bitIndex * COPIES_PER_BIT + copy;
-      const dataIndex = dataIndexForSlot(slotFor(permutation, ordinal));
+      const dataIndex = slots.next();
       output[dataIndex] = (output[dataIndex] & 0xfe) | bits[bitIndex];
     }
   }
@@ -160,8 +195,9 @@ export async function detectImageWatermark({ pixels, width, height, key }) {
     throw new Error("Enter the same passphrase used during encoding.");
   }
 
+  const opaquePixels = countOpaquePixels(pixels, width, height);
   const permutation = await makePermutation(key, width, height);
-  if (permutation.totalSlots < 6 * 8 * COPIES_PER_BIT) {
+  if (opaquePixels * 3 < 6 * 8 * COPIES_PER_BIT) {
     return {
       detected: false,
       reason: "No image watermark found. The image may be too small or the passphrase may be incorrect."
@@ -181,7 +217,7 @@ export async function detectImageWatermark({ pixels, width, height, key }) {
   }
 
   const packetLength = 8 + messageLength;
-  if (packetLength * 8 * COPIES_PER_BIT > permutation.totalSlots) {
+  if (packetLength * 8 * COPIES_PER_BIT > opaquePixels * 3) {
     return {
       detected: false,
       reason: "No image watermark found. The image may have been resized or recompressed."
