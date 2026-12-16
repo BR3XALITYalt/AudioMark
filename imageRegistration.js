@@ -3,7 +3,7 @@ const MARKER_COLUMNS = 3;
 const MARKER_GRID_SIZE = 16;
 const MARKER_CHIP_SIZE = 2;
 const MARKER_RADIUS = MARKER_GRID_SIZE * MARKER_CHIP_SIZE / 2;
-const MARKER_STRENGTH = 2.40;
+const MARKER_STRENGTH = 2.00;
 const GRID_X = [0.14, 0.50, 0.86];
 const GRID_Y = [0.12, 0.50, 0.88];
 
@@ -449,7 +449,7 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
   // Broad triangles constrain rotation, scale and reflection more accurately.
   // Keep a few alternatives so partial crops can still register.
   triplets.sort((a, b) => b.area - a.area);
-  for (const triplet of triplets.slice(0, 48)) {
+  for (const triplet of triplets.slice(0, 84)) {
         const selectedIds = triplet.ids;
         const first = candidateSets[selectedIds[0]].slice(0, 24);
         const second = candidateSets[selectedIds[1]].slice(0, 24);
@@ -502,7 +502,7 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
                 const point = predict(transform, markerId);
                 let nearest = null;
                 let nearestDistance = Infinity;
-                for (const candidate of candidateSets[markerId]) {
+                for (const candidate of candidateSets[markerId].slice(0, 48)) {
                   const distance = Math.hypot(candidate.x - point.x, candidate.y - point.y);
                   if (distance < nearestDistance) {
                     nearestDistance = distance;
