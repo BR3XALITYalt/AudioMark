@@ -3,7 +3,7 @@ const MARKER_COLUMNS = 3;
 const MARKER_GRID_SIZE = 16;
 const MARKER_CHIP_SIZE = 2;
 const MARKER_RADIUS = MARKER_GRID_SIZE * MARKER_CHIP_SIZE / 2;
-const MARKER_STRENGTH = 1.60;
+const MARKER_STRENGTH = 1.40;
 const GRID_X = [0.14, 0.50, 0.86];
 const GRID_Y = [0.12, 0.50, 0.88];
 
@@ -212,7 +212,7 @@ function scorePatchAt(luma, width, height, centerX, centerY, chipSize, code, coa
     return { score: 0, correlation: 0 };
   }
 
-  const sampleStep = coarse ? 2 : 1;
+  const sampleStep = 1;
   const values = [];
   const signs = [];
   const coordinates = [];
@@ -289,7 +289,7 @@ function pruneCandidates(candidates, limit = 4) {
 
 function scanMarkerCandidates(luma, width, height, codes) {
   const candidates = Array.from({ length: codes.length }, () => []);
-  const chipSizes = [1.5, 2.0, 2.5];
+  const chipSizes = [2.0];
   const step = 1;
 
   for (const chipSize of chipSizes) {
@@ -337,7 +337,7 @@ function scanMarkerCandidates(luma, width, height, codes) {
               luma, width, height, x, y,
               chipSize, codes[markerId], false
             );
-            if (result.score > 0.08 && result.correlation > 0.08) {
+            if (result.score > 0.06 && result.correlation > 0.12) {
               refined.push({
                 x, y, radius, chipSize,
                 score: result.score,
