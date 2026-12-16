@@ -159,7 +159,7 @@ detectButton.addEventListener("click", async () => {
     if (result.detected) {
       setStatus(
         detectStatus,
-        "Watermark verified: " + result.message +
+        "Watermark detected: " + result.message +
         " · " + result.repeats + " packet copies examined.",
         "success"
       );
