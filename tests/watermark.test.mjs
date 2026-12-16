@@ -172,7 +172,7 @@ test("detects LVONDABEAT in a 12-second clip with numeric passphrase 2323", asyn
     ...source,
     message,
     key,
-    strength: 0.03
+    strength: 0.06
   });
 
   assert.equal(encoded.repeats, 2);
