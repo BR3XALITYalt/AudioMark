@@ -434,8 +434,7 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
               }
 
               if (inliers.length < 3) continue;
-              const refined = fitAffine(inliers);
-              if (!refined) continue;
+              const refined = transform;
 
               let residual = 0;
               for (const point of inliers) {
