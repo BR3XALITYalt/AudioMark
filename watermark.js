@@ -1,4 +1,4 @@
-const CHIPS_PER_BIT = 512;
+const CHIPS_PER_BIT = 256;
 const CHIP_RATE = 11025;
 const BLOCK_SECONDS = CHIPS_PER_BIT / CHIP_RATE;
 const MAX_MESSAGE_BYTES = 32;
@@ -122,7 +122,7 @@ function filterBand(input, sampleRate) {
   return output;
 }
 
-function makeCarrier(seedWords, bitPosition, length, sampleRate, detector = false) {
+function makeCarrier(seedWords, bitPosition, length, sampleRate) {
   const random = xoshiro128(seedWords, bitPosition);
   const highpass = makeBiquad("highpass", 1200, sampleRate);
   const lowpass = makeBiquad("lowpass", Math.min(5100, sampleRate * 0.42), sampleRate);
@@ -162,7 +162,7 @@ function makeCarrier(seedWords, bitPosition, length, sampleRate, detector = fals
     for (let i = 0; i < length; i++) carrier[i] *= scale;
   }
 
-  return detector ? filterBand(carrier, sampleRate) : carrier;
+  return carrier;
 }
 
 function crc16(bytes) {
@@ -244,12 +244,12 @@ function getRepeatCount(frameCount, sampleRate, packetBits) {
   return Math.floor(frameCount / (sampleRate * BLOCK_SECONDS * packetBits));
 }
 
-function getCarrier(cache, seedWords, bitPosition, length, sampleRate, detector) {
-  const cacheKey = bitPosition + ":" + length + ":" + (detector ? "d" : "e");
+function getCarrier(cache, seedWords, bitPosition, length, sampleRate) {
+  const cacheKey = bitPosition + ":" + length;
   let carrier = cache.get(cacheKey);
 
   if (!carrier) {
-    carrier = makeCarrier(seedWords, bitPosition, length, sampleRate, detector);
+    carrier = makeCarrier(seedWords, bitPosition, length, sampleRate);
     cache.set(cacheKey, carrier);
   }
 
@@ -311,7 +311,7 @@ export async function embedWatermark({
     if (bandRms >= QUIET_FLOOR) {
       const bitPosition = block % packetBits;
       const carrier = getCarrier(
-        carrierCache, seedWords, bitPosition, length, sampleRate, false
+        carrierCache, seedWords, bitPosition, length, sampleRate
       );
       const bitSign = bits[bitPosition] ? 1 : -1;
       const gain = Math.min(bandRms * strength, MAX_ADDITION_RMS);
@@ -404,7 +404,7 @@ export async function detectWatermark({
       const bitPosition = block % packetBits;
       if (signalEnergy > QUIET_FLOOR * QUIET_FLOOR * length) {
         const reference = getCarrier(
-          carrierCache, seedWords, bitPosition, length, sampleRate, true
+          carrierCache, seedWords, bitPosition, length, sampleRate
         );
 
         let dot = 0;
