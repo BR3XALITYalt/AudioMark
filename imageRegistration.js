@@ -583,9 +583,9 @@ function warpToCanonical(luma, sourceWidth, sourceHeight, transform) {
   const pixels = new Uint8ClampedArray(width * height * 4);
 
   for (let y = 0; y < height; y++) {
-    const v = y / height;
+    const v = y / Math.max(1, height - 1);
     for (let x = 0; x < width; x++) {
-      const u = x / width;
+      const u = x / Math.max(1, width - 1);
       const sourceX = transform.a * u + transform.b * v + transform.tx;
       const sourceY = transform.c * u + transform.d * v + transform.ty;
       const value = Math.max(0, Math.min(255,
