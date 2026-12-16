@@ -1,147 +1,152 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import { webcrypto } from "node:crypto";
-import {
-  embedImageWatermark,
-  detectImageWatermark
-} from "../imageWatermark.js";
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { webcrypto } from 'node:crypto';
+import { embedImageWatermark, detectImageWatermark } from '../imageWatermark.js';
 
-if (!globalThis.crypto?.subtle) {
-  globalThis.crypto = webcrypto;
-}
+if (!globalThis.crypto?.subtle) globalThis.crypto = webcrypto;
 
-const WIDTH = 475;
-const HEIGHT = 1085;
-const MESSAGE = "LVONDABEAT";
-const KEY = "2323";
+const SOURCE_WIDTH = 674;
+const SOURCE_HEIGHT = 1536;
+const TARGET_WIDTH = 224;
+const TARGET_HEIGHT = 512;
+const MESSAGE = 'LVONDABEAT';
+const KEY = '2323';
 
-function makeTestImage(width = WIDTH, height = HEIGHT) {
+function makeTestImage(width = SOURCE_WIDTH, height = SOURCE_HEIGHT) {
   const pixels = new Uint8ClampedArray(width * height * 4);
   let state = 0x12345678;
-
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-      const noise = (state >>> 24) - 128;
-      const wave =
-        116 +
-        34 * Math.sin(x * 0.025) +
-        29 * Math.cos(y * 0.018) +
-        18 * Math.sin((x + y) * 0.012);
-      const value = Math.max(24, Math.min(232, wave + noise * 0.13));
+      const noise = ((state >>> 24) - 128) * 0.20;
+      const value = Math.max(28, Math.min(226,
+        116 + 34 * Math.sin(x * 0.011) + 29 * Math.cos(y * 0.006) +
+        18 * Math.sin((x + y) * 0.004) + noise));
       const offset = (y * width + x) * 4;
       pixels[offset] = value;
-      pixels[offset + 1] = Math.max(0, Math.min(255, value + 5 * Math.sin(y * 0.01)));
-      pixels[offset + 2] = Math.max(0, Math.min(255, value - 6 * Math.cos(x * 0.01)));
+      pixels[offset + 1] = Math.max(0, Math.min(255, value + 5 * Math.sin(y * 0.003)));
+      pixels[offset + 2] = Math.max(0, Math.min(255, value - 6 * Math.cos(x * 0.003)));
       pixels[offset + 3] = 255;
     }
   }
-
   return pixels;
 }
 
-function resizeBilinear(source, sourceWidth, sourceHeight, targetWidth, targetHeight) {
-  const target = new Uint8ClampedArray(targetWidth * targetHeight * 4);
-
-  for (let y = 0; y < targetHeight; y++) {
-    const sourceY = Math.max(0, Math.min(
-      sourceHeight - 1,
-      (y + 0.5) * sourceHeight / targetHeight - 0.5
-    ));
-    const y0 = Math.floor(sourceY);
-    const y1 = Math.min(sourceHeight - 1, y0 + 1);
-    const fy = sourceY - y0;
-
-    for (let x = 0; x < targetWidth; x++) {
-      const sourceX = Math.max(0, Math.min(
-        sourceWidth - 1,
-        (x + 0.5) * sourceWidth / targetWidth - 0.5
-      ));
-      const x0 = Math.floor(sourceX);
-      const x1 = Math.min(sourceWidth - 1, x0 + 1);
-      const fx = sourceX - x0;
-
-      const targetOffset = (y * targetWidth + x) * 4;
-      const a = (y0 * sourceWidth + x0) * 4;
-      const b = (y0 * sourceWidth + x1) * 4;
-      const c = (y1 * sourceWidth + x0) * 4;
-      const d = (y1 * sourceWidth + x1) * 4;
-
-      for (let channel = 0; channel < 4; channel++) {
-        const top = source[a + channel] * (1 - fx) + source[b + channel] * fx;
-        const bottom = source[c + channel] * (1 - fx) + source[d + channel] * fx;
-        target[targetOffset + channel] = top * (1 - fy) + bottom * fy;
-      }
-    }
+function runPython(script, pixels, width, height) {
+  const result = spawnSync('python3', ['-c', script, String(width), String(height)], {
+    input: Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength),
+    maxBuffer: 32 * 1024 * 1024
+  });
+  if (result.status !== 0) {
+    throw new Error('Pillow pipeline failed: ' + result.stderr.toString());
   }
-
-  return target;
+  return new Uint8ClampedArray(result.stdout.buffer.slice(
+    result.stdout.byteOffset,
+    result.stdout.byteOffset + result.stdout.byteLength
+  ));
 }
 
-async function makeWatermarkedImage() {
-  const pixels = makeTestImage();
+const androidJpegPipeline = `
+import sys, io
+from PIL import Image
+w, h = map(int, sys.argv[1:3])
+raw = sys.stdin.buffer.read()
+im = Image.frombytes('RGBA', (w, h), raw).convert('RGB')
+im = im.resize((224, 512), Image.Resampling.BILINEAR)
+buf = io.BytesIO()
+im.save(buf, format='JPEG', quality=85, subsampling=2, optimize=False)
+result = Image.open(io.BytesIO(buf.getvalue())).convert('RGBA')
+sys.stdout.buffer.write(result.tobytes())
+`;
+
+const screenshotPipeline = `
+import sys
+from PIL import Image, ImageDraw
+w, h = map(int, sys.argv[1:3])
+raw = sys.stdin.buffer.read()
+media = Image.frombytes('RGBA', (w, h), raw).convert('RGB')
+media = media.resize((475, 1085), Image.Resampling.BILINEAR)
+screen = Image.new('RGB', (674, 1536), (22, 24, 28))
+d = ImageDraw.Draw(screen)
+d.rectangle((0, 0, 673, 120), fill=(34, 36, 42))
+d.rectangle((0, 1420, 673, 1535), fill=(28, 30, 36))
+screen.paste(media, (99, 220))
+sys.stdout.buffer.write(screen.convert('RGBA').tobytes())
+`;
+
+async function makeEncoded() {
   return embedImageWatermark({
-    pixels,
-    width: WIDTH,
-    height: HEIGHT,
+    pixels: makeTestImage(),
+    width: SOURCE_WIDTH,
+    height: SOURCE_HEIGHT,
     message: MESSAGE,
     key: KEY
   });
 }
 
-test("detects a watermark in the untouched exported pixels", async () => {
-  const encoded = await makeWatermarkedImage();
+test('Sierpiński carrier decodes the untouched source image', async () => {
+  const encoded = await makeEncoded();
   const result = await detectImageWatermark({
     pixels: encoded.pixels,
-    width: WIDTH,
-    height: HEIGHT,
-    key: KEY
+    width: SOURCE_WIDTH,
+    height: SOURCE_HEIGHT,
+    key: KEY,
+    searchScreenshot: false
   });
-
   assert.equal(result.detected, true);
   assert.equal(result.message, MESSAGE);
 });
 
-test("detects a watermark after BitChat-sized image downscaling", async () => {
-  const encoded = await makeWatermarkedImage();
-  const width = 335;
-  const height = 765;
-  const resized = resizeBilinear(encoded.pixels, WIDTH, HEIGHT, width, height);
+test('survives BitChat Android downscale to 224x512 and JPEG quality 85', async () => {
+  const encoded = await makeEncoded();
+  const transmitted = runPython(androidJpegPipeline, encoded.pixels, SOURCE_WIDTH, SOURCE_HEIGHT);
+  assert.equal(transmitted.length, TARGET_WIDTH * TARGET_HEIGHT * 4);
   const result = await detectImageWatermark({
-    pixels: resized,
-    width,
-    height,
-    key: KEY
+    pixels: transmitted,
+    width: TARGET_WIDTH,
+    height: TARGET_HEIGHT,
+    key: KEY,
+    searchScreenshot: false
   });
-
-  assert.equal(result.detected, true);
+  assert.equal(result.detected, true, result.reason);
   assert.equal(result.message, MESSAGE);
 });
 
-test("detects a watermark after a 50 percent resize", async () => {
-  const encoded = await makeWatermarkedImage();
-  const width = 238;
-  const height = 543;
-  const resized = resizeBilinear(encoded.pixels, WIDTH, HEIGHT, width, height);
+test('survives BitChat display upscaling and a full chat screenshot', async () => {
+  const encoded = await makeEncoded();
+  const transmitted = runPython(androidJpegPipeline, encoded.pixels, SOURCE_WIDTH, SOURCE_HEIGHT);
+  const screenshot = runPython(screenshotPipeline, transmitted, TARGET_WIDTH, TARGET_HEIGHT);
   const result = await detectImageWatermark({
-    pixels: resized,
-    width,
-    height,
-    key: KEY
+    pixels: screenshot,
+    width: 674,
+    height: 1536,
+    key: KEY,
+    searchScreenshot: true
   });
-
-  assert.equal(result.detected, true);
+  assert.equal(result.detected, true, result.reason);
   assert.equal(result.message, MESSAGE);
+  assert.ok(result.screenshotCrop);
 });
 
-test("does not accept a watermark with the wrong passphrase", async () => {
-  const encoded = await makeWatermarkedImage();
+test('rejects an incorrect passphrase', async () => {
+  const encoded = await makeEncoded();
   const result = await detectImageWatermark({
     pixels: encoded.pixels,
-    width: WIDTH,
-    height: HEIGHT,
-    key: "different-key"
+    width: SOURCE_WIDTH,
+    height: SOURCE_HEIGHT,
+    key: 'incorrect-passphrase',
+    searchScreenshot: false
   });
-
   assert.equal(result.detected, false);
+});
+
+test('rejects image watermark messages longer than carrier capacity', async () => {
+  await assert.rejects(() => embedImageWatermark({
+    pixels: makeTestImage(224, 512),
+    width: 224,
+    height: 512,
+    message: 'THIS MESSAGE IS TOO LONG',
+    key: KEY
+  }), /limited to 12/);
 });
