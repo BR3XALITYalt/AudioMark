@@ -22,8 +22,8 @@
       <input id="encode-file" type="file" accept="audio/*,.wav,.mp3,.ogg,.oga,.opus,.flac,.m4a,.aiff">
       <p class="file-name" id="encode-file-name">No file selected</p>
 
-      <label for="watermark-message">ASCII watermark message</label>
-      <input id="watermark-message" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="BR3XALITY LVONDABEAT">
+      <label for="watermark-message">Watermark message</label>
+      <input id="watermark-message" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="Property Of blablabla">
       <p class="hint"><span id="message-count">0 / 32 characters</span>. Printable ASCII only.</p>
 
       <label for="watermark-key">Watermark passphrase</label>
@@ -63,10 +63,7 @@
 
     <section class="notes" aria-labelledby="about-heading">
       <h2 id="about-heading">How it works</h2>
-      <p>AudioMark adds a keyed, pseudo-random signal instead of replacing sample bits. Its level follows energy in a selected audio band, concentrating the mark in active sections where the music may mask it.</p>
-      <p>This prototype uses an energy-based masking estimate, not a full psychoacoustic model. It is experimental and has not yet been validated against MP3 or OGG conversion, trimming, or microphone recording.</p>
-      <p><strong>Output:</strong> 24-bit PCM WAV. Audio is decoded by your browser and processed locally. No FFmpeg.wasm, server upload, or external library is used.</p>
-      <p><strong>Duration:</strong> At least 14.9 seconds is required for one complete packet. Messages are limited to 32 printable ASCII characters.</p>
+      <p>AudioMark encodes the message into a keyed packet, then spreads each bit across a pseudo-random, band-limited carrier. The carrier is added to the audio at a low level, with its strength adjusted according to local energy in the selected frequency band so the music is more likely to mask it. The packet is repeated throughout the track, allowing the detector to correlate the audio against the same keyed sequence and recover the message.</p>
     </section>
 
     <footer>
