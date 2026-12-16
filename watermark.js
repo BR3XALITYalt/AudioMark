@@ -261,7 +261,7 @@ export async function embedWatermark({
   sampleRate,
   message,
   key,
-  strength = 0.018,
+  strength = 0.06,
   onProgress = () => {}
 }) {
   if (!Array.isArray(channels) || channels.length === 0 || !channels[0]?.length) {
