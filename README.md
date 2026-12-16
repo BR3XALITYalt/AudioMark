@@ -20,14 +20,14 @@ This is the audio analogue of hiding a tiny visual change in a busy scene: the m
 
 ### Image watermarking
 
-Images use a separate keyed pixel-domain method:
+Images use a separate keyed, block-based spread-spectrum method:
 
 1. A printable ASCII message is stored in a compact packet with a format marker, version, message length, and CRC-16.
-2. A deterministic pixel traversal is derived from the passphrase and image dimensions.
-3. Each packet bit is written three times into the least-significant bits of RGB channels in fully opaque pixels. Alpha values and transparent pixels are left unchanged.
-4. The output is exported as PNG so the pixel values are preserved exactly.
+2. A keyed pseudo-random ordering selects normalized locations across a two-dimensional grid. The layout is based on image proportions rather than fixed pixel coordinates.
+3. Each packet bit is embedded in three separate local blocks by adjusting a low-frequency luminance pattern. The detector correlates the same keyed block locations, votes across repetitions, and validates the packet with CRC-16.
+4. Image output can be exported as lossless PNG or lossy JPEG. JPEG quality is adjustable.
 
-The image method makes changes of at most one RGB code value at selected pixels. It is intended for lossless PNG storage, not robust image distribution: JPEG recompression, resizing, cropping, color correction, screenshots, and other image processing can destroy the watermark. Small images or images without enough fully opaque pixels may not have sufficient capacity.
+The block pattern is intended to be more tolerant of recompression and moderate resizing than pixel LSB embedding. This is an experimental approach, not a guarantee: severe downscaling, cropping, perspective changes, image filters, or strong JPEG compression can still destroy the mark.
 
 ### Important audio algorithm qualification
 
@@ -46,10 +46,10 @@ Research has demonstrated additive pseudo-random audio watermarks shaped by temp
 - Audio input decoding uses the browser's native Web Audio `decodeAudioData()` implementation. Supported formats depend on the browser.
 - Image input decoding uses the browser's native image decoder and canvas.
 - Audio output is written directly as 24-bit PCM WAV by AudioMark's own WAV writer.
-- Image output is written as PNG.
+- Image output can be written as PNG or JPEG using the browser canvas encoder.
 - Processing happens locally in the browser. Media files are not uploaded.
 
-The prototype does not encode MP3 or OGG itself. To test audio codec resilience, export the watermarked WAV, convert a copy to OGG/MP3 using a separate encoder, then open that converted copy in AudioMark's detector. Image watermarks should be detected from the exported PNG, not a lossy JPEG re-encode.
+The prototype does not encode MP3 or OGG itself. To test audio codec resilience, export the watermarked WAV, convert a copy to OGG/MP3 using a separate encoder, then open that converted copy in AudioMark's detector. Image detection should be tested on the exact exported and redistributed file. The image method is designed to tolerate some JPEG damage, but its actual limit must be measured in the target app.
 
 ## Watermark message and key
 
@@ -66,8 +66,9 @@ The audio packet is repeated in fixed-duration blocks. Shorter messages produce 
 - Experimental; not yet benchmarked against a broad OGG/MP3 transcoding matrix.
 - Audio uses a masking proxy instead of a full psychoacoustic model.
 - The audio detector searches supported packet lengths, but expects the file to start at the original beginning. Offset/crop synchronization is future work.
-- Image watermarking is low-bit and lossless-only. JPEG compression, resizing, cropping, and visual edits are expected to break detection.
-- Image watermarking uses fully opaque pixels only; transparent pixels and alpha values are not modified.
+- Image watermarking uses repeated keyed low-frequency block carriers. Moderate resizing and JPEG tolerance are targets that require real-world testing.
+- The detector expects the image region itself. A full BitChat conversation screenshot includes unrelated UI pixels, so crop to the displayed image before decoding. Automatic image-region discovery is not implemented.
+- Browser tests cover the BitChat-like 475 × 1,085 display footprint and resized versions. They do not replace tests against BitChat itself or a real JPEG encode/decode cycle.
 - Short audio may not contain a complete packet. Packet duration depends on message length: (6 + message characters) × 8 bits × 512 chips ÷ 11,025 chips/second. For example, a 10-character message needs about 5.9 seconds per packet. A 12-second clip can carry two complete copies.
 - Acoustic speaker-to-microphone recovery is not implemented or claimed.
 - The default audio embedding strength is 0.120, with a maximum addition RMS of 0.004. The watermark strength is a quality/robustness trade-off. Listen to the output and test the exact distribution pipeline before relying on it.
@@ -76,7 +77,9 @@ The audio packet is repeated in fixed-duration blocks. Shorter messages produce 
 
 - [x] Shared media picker and separate Encode / Decode tabs.
 - [x] Audio additive keyed spread-spectrum prototype.
-- [x] Keyed image pixel watermarking with PNG export.
+- [x] Keyed block-based image watermarking with PNG/JPEG export.
+- [ ] Verify BitChat recompression and in-chat display resizing.
+- [ ] Verify watermark recovery from screenshots cropped to the displayed image.
 - [x] Blind detection and packet integrity checks.
 - [x] Native browser decoding and custom PCM WAV export; no FFmpeg.wasm.
 - [ ] Broader signal-quality measurements and listening tests.
@@ -84,7 +87,6 @@ The audio packet is repeated in fixed-duration blocks. Shorter messages produce 
 - [ ] Search-based audio synchronization for encoder delay and cropped excerpts.
 - [ ] Measured OGG Vorbis and MP3 robustness matrix.
 - [ ] Optional OGG/MP3 output using a non-FFmpeg encoder.
-- [ ] Robust transform-domain image watermarking that survives lossy recompression.
 
 ## License
 
