@@ -1,28 +1,14 @@
-const MAX_MESSAGE_BYTES = 32;
+const MAX_MESSAGE_BYTES = 12;
 const MAGIC = [0x41, 0x4d, 0x49, 0x4d];
-const VERSION = 2;
+const VERSION = 3;
 const COPIES_PER_BIT = 3;
-
-// Four-by-four low-frequency DCT basis, spread across keyed image regions.
-const BLOCK_SIZE = 4;
-const FREQUENCY_X = 1;
-const FREQUENCY_Y = 1;
-const TARGET_CORRELATION = 9;
-const GRID_SITE_BUDGET = 4608;
-
-const BASIS = (() => {
-  const values = [];
-  for (let y = 0; y < BLOCK_SIZE; y++) {
-    for (let x = 0; x < BLOCK_SIZE; x++) {
-      values.push(
-        Math.cos(Math.PI * (2 * x + 1) * FREQUENCY_X / (2 * BLOCK_SIZE)) *
-        Math.cos(Math.PI * (2 * y + 1) * FREQUENCY_Y / (2 * BLOCK_SIZE))
-      );
-    }
-  }
-  return values;
-})();
-const BASIS_ENERGY = BASIS.reduce((sum, value) => sum + value * value, 0);
+const GRID_SIZE = 32;
+const LANES_PER_NODE = 2;
+const CARRIER_CAPACITY = 486;
+const PATCH_MARGIN = 0.07;
+const TARGET_CORRELATION = 16;
+const MAX_ADJUSTMENT = 22;
+const SAMPLE_FREQUENCIES = [[1, 1], [1, 2]];
 
 function crc16(bytes) {
   let crc = 0xffff;
@@ -42,7 +28,7 @@ function createPacket(message) {
     throw new Error("Enter a watermark message.");
   }
   if (message.length > MAX_MESSAGE_BYTES) {
-    throw new Error("The message must be 32 ASCII characters or fewer.");
+    throw new Error("Image messages are limited to " + MAX_MESSAGE_BYTES + " printable ASCII characters by the Sierpiński carrier capacity.");
   }
 
   const payload = new Uint8Array(message.length);
@@ -59,7 +45,6 @@ function createPacket(message) {
   packet[4] = VERSION;
   packet[5] = payload.length;
   packet.set(payload, 6);
-
   const checksum = crc16(packet.slice(4, 6 + payload.length));
   packet[6 + payload.length] = checksum >>> 8;
   packet[7 + payload.length] = checksum & 0xff;
@@ -68,42 +53,47 @@ function createPacket(message) {
 
 function toBits(packet) {
   const bits = new Uint8Array(packet.length * 8);
-  for (let byteIndex = 0; byteIndex < packet.length; byteIndex++) {
-    for (let bit = 0; bit < 8; bit++) {
-      bits[byteIndex * 8 + bit] = (packet[byteIndex] >>> (7 - bit)) & 1;
-    }
+  for (let i = 0; i < packet.length; i++) {
+    for (let b = 0; b < 8; b++) bits[i * 8 + b] = (packet[i] >>> (7 - b)) & 1;
   }
   return bits;
 }
 
 function validateImage(pixels, width, height) {
-  const isPixelArray =
-    pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray;
-
-  if (!isPixelArray || pixels.length !== width * height * 4) {
+  if (!(pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray) ||
+      pixels.length !== width * height * 4) {
     throw new Error("The selected image does not contain usable pixel data.");
   }
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 32 || height < 32) {
-    throw new Error("The image is too small for a robust watermark.");
+  if (!Number.isInteger(width) || !Number.isInteger(height) ||
+      width < GRID_SIZE * 7 || height < GRID_SIZE * 7) {
+    throw new Error("The image must be at least 224 × 224 pixels for the Sierpiński carrier layout.");
   }
 }
 
-async function createSiteOrder(key, width, height) {
+function buildSierpinskiNodes() {
+  const nodes = [];
+  // Pascal's triangle modulo two: row & column === column.
+  // This produces a five-level Sierpiński gasket with 3^5 = 243 nodes.
+  for (let row = 0; row < GRID_SIZE; row++) {
+    for (let column = 0; column <= row; column++) {
+      if ((row & column) === column) nodes.push({ row, column });
+    }
+  }
+  if (nodes.length !== 243) throw new Error("Invalid Sierpiński carrier geometry.");
+  return nodes;
+}
+
+const SIERPINSKI_NODES = buildSierpinskiNodes();
+
+async function createCarrierOrder(key) {
   if (!globalThis.crypto?.subtle) {
     throw new Error("Web Crypto is unavailable. Open AudioMark over HTTPS or localhost.");
   }
-
-  const material = new TextEncoder().encode(key + "\u0000AudioMark-Image-DCT-v2");
+  const material = new TextEncoder().encode(key + "\u0000AudioMark-Sierpinski-Triangle-v3");
   const digest = await crypto.subtle.digest("SHA-256", material);
   const view = new DataView(digest);
   let state = view.getUint32(0, true) || 0x6d2b79f5;
-
-  const aspect = width / height;
-  const columns = Math.max(24, Math.round(Math.sqrt(GRID_SITE_BUDGET * aspect)));
-  const rows = Math.max(24, Math.ceil(GRID_SITE_BUDGET / columns));
-  const count = columns * rows;
-  const order = new Uint32Array(count);
-  for (let i = 0; i < count; i++) order[i] = i;
+  const order = Array.from({ length: SIERPINSKI_NODES.length * LANES_PER_NODE }, (_, i) => i);
 
   const randomUint = () => {
     state ^= state << 13;
@@ -112,106 +102,126 @@ async function createSiteOrder(key, width, height) {
     return state >>> 0;
   };
 
-  for (let i = count - 1; i > 0; i--) {
+  for (let i = order.length - 1; i > 0; i--) {
     const j = randomUint() % (i + 1);
-    const temporary = order[i];
-    order[i] = order[j];
-    order[j] = temporary;
+    [order[i], order[j]] = [order[j], order[i]];
   }
-
-  return { order, columns, rows };
+  return order;
 }
 
-function getSiteRect(siteIndex, siteOrder, width, height) {
-  const column = siteIndex % siteOrder.columns;
-  const row = Math.floor(siteIndex / siteOrder.columns);
-  const side = Math.min(width, height) / 40;
-  const left = side / 2 + (column / Math.max(1, siteOrder.columns - 1)) * (width - side);
-  const top = side / 2 + (row / Math.max(1, siteOrder.rows - 1)) * (height - side);
-  return { left: left - side / 2, top: top - side / 2, side };
-}
-
-function samplePixel(pixels, width, x, y) {
-  const px = Math.max(0, Math.min(width - 1, Math.round(x)));
-  const py = Math.max(0, Math.min(pixels.length / 4 / width - 1, Math.round(y)));
-  const offset = (py * width + px) * 4;
+function getPatchBounds(nodeIndex, width, height) {
+  const { row, column } = SIERPINSKI_NODES[nodeIndex];
+  const cellWidth = width / GRID_SIZE;
+  const cellHeight = height / GRID_SIZE;
+  const centeredColumn = column + (GRID_SIZE - 1 - row) / 2;
+  const left = centeredColumn * cellWidth;
+  const top = row * cellHeight;
   return {
-    offset,
-    luminance:
-      0.299 * pixels[offset] +
-      0.587 * pixels[offset + 1] +
-      0.114 * pixels[offset + 2]
+    x0: Math.max(0, Math.ceil(left + cellWidth * PATCH_MARGIN)),
+    x1: Math.min(width, Math.floor(left + cellWidth * (1 - PATCH_MARGIN))),
+    y0: Math.max(0, Math.ceil(top + cellHeight * PATCH_MARGIN)),
+    y1: Math.min(height, Math.floor(top + cellHeight * (1 - PATCH_MARGIN)))
   };
 }
 
-function getBlockSamples(pixels, width, height, rect) {
-  const samples = new Array(BLOCK_SIZE * BLOCK_SIZE);
-  for (let y = 0; y < BLOCK_SIZE; y++) {
-    for (let x = 0; x < BLOCK_SIZE; x++) {
-      const px = rect.left + (x + 0.5) * rect.side / BLOCK_SIZE;
-      const py = rect.top + (y + 0.5) * rect.side / BLOCK_SIZE;
-      samples[y * BLOCK_SIZE + x] = samplePixel(pixels, width, px, py);
+function basisAt(x, y, patchWidth, patchHeight, lane) {
+  const [fx, fy] = SAMPLE_FREQUENCIES[lane];
+  return Math.cos(Math.PI * fx * (x + 0.5) / patchWidth) *
+    Math.cos(Math.PI * fy * (y + 0.5) / patchHeight);
+}
+
+function luminanceAt(pixels, offset) {
+  return 0.299 * pixels[offset] + 0.587 * pixels[offset + 1] + 0.114 * pixels[offset + 2];
+}
+
+function blockCorrelation(pixels, width, bounds, lane, originX = 0, originY = 0) {
+  const patchWidth = bounds.x1 - bounds.x0;
+  const patchHeight = bounds.y1 - bounds.y0;
+  if (patchWidth < 4 || patchHeight < 6) return 0;
+
+  let sum = 0;
+  let count = 0;
+  for (let y = 0; y < patchHeight; y++) {
+    let offset = ((originY + bounds.y0 + y) * width + originX + bounds.x0) * 4;
+    for (let x = 0; x < patchWidth; x++, offset += 4) {
+      sum += luminanceAt(pixels, offset);
+      count++;
     }
   }
-  return samples;
-}
-
-function blockCorrelation(samples) {
-  let mean = 0;
-  for (const sample of samples) mean += sample.luminance;
-  mean /= samples.length;
-
-  let score = 0;
-  for (let i = 0; i < samples.length; i++) {
-    score += (samples[i].luminance - mean) * BASIS[i];
+  const mean = sum / count;
+  let correlation = 0;
+  let energy = 0;
+  for (let y = 0; y < patchHeight; y++) {
+    let offset = ((originY + bounds.y0 + y) * width + originX + bounds.x0) * 4;
+    for (let x = 0; x < patchWidth; x++, offset += 4) {
+      const basis = basisAt(x, y, patchWidth, patchHeight, lane);
+      correlation += (luminanceAt(pixels, offset) - mean) * basis;
+      energy += basis * basis;
+    }
   }
-  return score / BASIS_ENERGY;
+  return energy > 0 ? correlation / energy : 0;
 }
 
-function embedBlock(output, width, height, siteIndex, siteOrder, bit) {
-  const rect = getSiteRect(siteIndex, siteOrder, width, height);
-  const samples = getBlockSamples(output, width, height, rect);
-  const score = blockCorrelation(samples);
+function embedCarrier(pixels, width, bounds, lane, bit) {
+  const score = blockCorrelation(pixels, width, bounds, lane);
   const target = bit ? TARGET_CORRELATION : -TARGET_CORRELATION;
-  const adjustment = Math.max(-18, Math.min(18, target - score));
+  const adjustment = Math.max(-MAX_ADJUSTMENT, Math.min(MAX_ADJUSTMENT, target - score));
+  const patchWidth = bounds.x1 - bounds.x0;
+  const patchHeight = bounds.y1 - bounds.y0;
 
-  for (let i = 0; i < samples.length; i++) {
-    const offset = samples[i].offset;
-    const delta = adjustment * BASIS[i];
-    output[offset] = Math.max(0, Math.min(255, output[offset] + delta));
-    output[offset + 1] = Math.max(0, Math.min(255, output[offset + 1] + delta));
-    output[offset + 2] = Math.max(0, Math.min(255, output[offset + 2] + delta));
+  for (let y = 0; y < patchHeight; y++) {
+    let offset = ((bounds.y0 + y) * width + bounds.x0) * 4;
+    for (let x = 0; x < patchWidth; x++, offset += 4) {
+      const alpha = pixels[offset + 3] / 255;
+      if (alpha === 0) continue;
+      const delta = adjustment * basisAt(x, y, patchWidth, patchHeight, lane);
+      pixels[offset] = Math.max(0, Math.min(255, pixels[offset] + delta));
+      pixels[offset + 1] = Math.max(0, Math.min(255, pixels[offset + 1] + delta));
+      pixels[offset + 2] = Math.max(0, Math.min(255, pixels[offset + 2] + delta));
+    }
   }
 }
 
-function readBlock(output, width, height, siteIndex, siteOrder) {
-  const rect = getSiteRect(siteIndex, siteOrder, width, height);
-  return blockCorrelation(getBlockSamples(output, width, height, rect));
-}
-
-function readPacketBits(pixels, width, height, siteOrder, bitCount) {
-  const bytes = new Uint8Array(Math.ceil(bitCount / 8));
-  let siteIndex = 0;
+function readPacket(pixels, strideWidth, regionWidth, regionHeight, carrierOrder, byteCount, originX = 0, originY = 0) {
+  const bytes = new Uint8Array(byteCount);
+  let carrierIndex = 0;
+  const bitCount = byteCount * 8;
 
   for (let bitIndex = 0; bitIndex < bitCount; bitIndex++) {
     let positive = 0;
     for (let copy = 0; copy < COPIES_PER_BIT; copy++) {
-      const score = readBlock(
-        pixels,
-        width,
-        height,
-        siteOrder.order[siteIndex++],
-        siteOrder
-      );
-      if (score >= 0) positive++;
+      const encodedCarrier = carrierOrder[carrierIndex++];
+      const nodeIndex = Math.floor(encodedCarrier / LANES_PER_NODE);
+      const lane = encodedCarrier % LANES_PER_NODE;
+      const bounds = getPatchBounds(nodeIndex, regionWidth, regionHeight);
+      if (blockCorrelation(pixels, strideWidth, bounds, lane, originX, originY) >= 0) positive++;
     }
-
-    if (positive >= 2) {
-      bytes[Math.floor(bitIndex / 8)] |= 1 << (7 - (bitIndex % 8));
-    }
+    if (positive >= 2) bytes[Math.floor(bitIndex / 8)] |= 1 << (7 - (bitIndex % 8));
   }
-
   return bytes;
+}
+
+function decodePacket(pixels, strideWidth, regionWidth, regionHeight, carrierOrder, originX = 0, originY = 0) {
+  const header = readPacket(pixels, strideWidth, regionWidth, regionHeight, carrierOrder, 6, originX, originY);
+  const magicMatches = MAGIC.every((value, index) => header[index] === value);
+  const messageLength = header[5];
+  if (!magicMatches || header[4] !== VERSION || messageLength < 1 || messageLength > MAX_MESSAGE_BYTES) {
+    return null;
+  }
+  const packetLength = 8 + messageLength;
+  if (packetLength * 8 * COPIES_PER_BIT > CARRIER_CAPACITY) return null;
+  const packet = readPacket(pixels, strideWidth, regionWidth, regionHeight, carrierOrder, packetLength, originX, originY);
+  const body = packet.slice(4, 6 + messageLength);
+  const storedCrc = (packet[6 + messageLength] << 8) | packet[7 + messageLength];
+  if (crc16(body) !== storedCrc) return null;
+
+  let message = "";
+  for (let i = 0; i < messageLength; i++) {
+    const code = packet[6 + i];
+    if (code < 0x20 || code > 0x7e) return null;
+    message += String.fromCharCode(code);
+  }
+  return { message, blocksChecked: packetLength * 8 * COPIES_PER_BIT };
 }
 
 function noWatermark(reason = "No image watermark found. Check the selected image and passphrase.") {
@@ -220,31 +230,27 @@ function noWatermark(reason = "No image watermark found. Check the selected imag
 
 export async function embedImageWatermark({ pixels, width, height, message, key }) {
   validateImage(pixels, width, height);
-  if (!key || key.length < 4) {
-    throw new Error("Use a passphrase of at least four characters.");
-  }
-
+  if (!key || key.length < 4) throw new Error("Use a passphrase of at least four characters.");
   const packet = createPacket(message);
   const bits = toBits(packet);
-  const requiredSites = bits.length * COPIES_PER_BIT;
-  const siteOrder = await createSiteOrder(key, width, height);
-
-  if (requiredSites > siteOrder.order.length) {
-    throw new Error("The image does not have enough area for this watermark message.");
+  const requiredCarriers = bits.length * COPIES_PER_BIT;
+  if (requiredCarriers > CARRIER_CAPACITY) {
+    throw new Error("The image is too small for this message at the selected Sierpiński carrier redundancy.");
   }
 
+  const carrierOrder = await createCarrierOrder(key);
   const output = new Uint8ClampedArray(pixels);
-  let siteIndex = 0;
+  let carrierIndex = 0;
   for (const bit of bits) {
     for (let copy = 0; copy < COPIES_PER_BIT; copy++) {
-      embedBlock(
-        output,
-        width,
-        height,
-        siteOrder.order[siteIndex++],
-        siteOrder,
-        bit
-      );
+      const encodedCarrier = carrierOrder[carrierIndex++];
+      const nodeIndex = Math.floor(encodedCarrier / LANES_PER_NODE);
+      const lane = encodedCarrier % LANES_PER_NODE;
+      const bounds = getPatchBounds(nodeIndex, width, height);
+      if (bounds.x1 - bounds.x0 < 4 || bounds.y1 - bounds.y0 < 6) {
+        throw new Error("The image is too small for the Sierpiński carrier blocks.");
+      }
+      embedCarrier(output, width, bounds, lane, bit);
     }
   }
 
@@ -254,50 +260,70 @@ export async function embedImageWatermark({ pixels, width, height, message, key 
     height,
     message,
     bitsEmbedded: bits.length,
-    blocksEmbedded: siteIndex,
+    blocksEmbedded: carrierIndex,
     copiesPerBit: COPIES_PER_BIT,
-    method: "keyed low-frequency block spread"
+    method: "keyed Sierpiński-triangle block spread"
   };
 }
 
-export async function detectImageWatermark({ pixels, width, height, key }) {
-  validateImage(pixels, width, height);
-  if (!key || key.length < 4) {
-    throw new Error("Enter the same passphrase used during encoding.");
-  }
-
-  const siteOrder = await createSiteOrder(key, width, height);
-  const header = readPacketBits(pixels, width, height, siteOrder, 6 * 8);
-  const magicMatches = MAGIC.every((value, index) => header[index] === value);
-  const messageLength = header[5];
-
-  if (!magicMatches || header[4] !== VERSION ||
-      messageLength < 1 || messageLength > MAX_MESSAGE_BYTES) {
-    return noWatermark();
-  }
-
-  const packetLength = 8 + messageLength;
-  const packet = readPacketBits(pixels, width, height, siteOrder, packetLength * 8);
-  const body = packet.slice(4, 6 + messageLength);
-  const storedCrc = (packet[6 + messageLength] << 8) |
-    packet[7 + messageLength];
-
-  if (crc16(body) !== storedCrc) {
-    return noWatermark("No image watermark found. The image may have been resized, recompressed, or cropped too aggressively.");
-  }
-
-  let message = "";
-  for (let i = 0; i < messageLength; i++) {
-    const code = packet[6 + i];
-    if (code < 0x20 || code > 0x7e) return noWatermark();
-    message += String.fromCharCode(code);
-  }
-
+async function detectWithinCrop(pixels, width, height, carrierOrder) {
+  const decoded = decodePacket(pixels, width, width, height, carrierOrder);
+  if (!decoded) return null;
   return {
     detected: true,
-    message,
+    message: decoded.message,
     copies: COPIES_PER_BIT,
-    blocksChecked: packetLength * 8 * COPIES_PER_BIT,
-    method: "keyed low-frequency block spread"
+    blocksChecked: decoded.blocksChecked,
+    method: "keyed Sierpiński-triangle block spread"
   };
+}
+
+async function searchScreenshotRegion(pixels, width, height, carrierOrder) {
+  const aspect = width / height;
+  // BitChat screenshots usually contain the image as a large inset preview.
+  // Search likely display sizes and offsets without copying each candidate crop.
+  const fractions = [0.705, 0.70, 0.71, 0.69, 0.715, 0.685, 0.72, 0.675, 0.725, 0.65, 0.75, 0.60, 0.80, 0.55, 0.85, 0.90, 0.95];
+  for (const fraction of fractions) {
+    const cropWidth = Math.round(width * fraction);
+    const cropHeight = Math.round(cropWidth / aspect);
+    if (cropWidth < GRID_SIZE * 6 || cropHeight < GRID_SIZE * 6 ||
+        cropWidth > width || cropHeight > height) continue;
+    const maxX = width - cropWidth;
+    const maxY = height - cropHeight;
+    const stepX = Math.max(4, Math.round(cropWidth / 40));
+    const stepY = Math.max(4, Math.round(cropHeight / 40));
+    const xs = new Set([0, maxX]);
+    const ys = new Set([0, maxY]);
+    for (let x = 0; x <= maxX; x += stepX) xs.add(x);
+    for (let y = 0; y <= maxY; y += stepY) ys.add(y);
+    for (const y of ys) {
+      for (const x of xs) {
+        const decoded = decodePacket(pixels, width, cropWidth, cropHeight, carrierOrder, x, y);
+        if (decoded) {
+          return {
+            detected: true,
+            message: decoded.message,
+            copies: COPIES_PER_BIT,
+            blocksChecked: decoded.blocksChecked,
+            method: "keyed Sierpiński-triangle block spread",
+            screenshotCrop: { x, y, width: cropWidth, height: cropHeight }
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export async function detectImageWatermark({ pixels, width, height, key, searchScreenshot = true }) {
+  validateImage(pixels, width, height);
+  if (!key || key.length < 4) throw new Error("Enter the same passphrase used during encoding.");
+  const carrierOrder = await createCarrierOrder(key);
+  const direct = await detectWithinCrop(pixels, width, height, carrierOrder);
+  if (direct) return direct;
+  if (searchScreenshot) {
+    const found = await searchScreenshotRegion(pixels, width, height, carrierOrder);
+    if (found) return found;
+  }
+  return noWatermark("No Sierpiński image watermark found. The image may have been recompressed, resized, cropped, or displayed inside a screenshot whose image region could not be located.");
 }
