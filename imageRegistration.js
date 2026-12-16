@@ -255,7 +255,7 @@ function pruneCandidates(candidates, limit = 4) {
   for (const candidate of sorted) {
     const duplicate = result.some(other =>
       Math.hypot(candidate.x - other.x, candidate.y - other.y) <
-      Math.max(5, Math.min(candidate.radius, other.radius) * 0.8)
+      Math.max(4, Math.min(candidate.radius, other.radius) * 0.30)
     );
     if (!duplicate) result.push(candidate);
     if (result.length >= limit) break;
@@ -321,7 +321,7 @@ function scanMarkerCandidates(luma, width, height, codes) {
   }
 
   return candidates.map((list, markerId) => {
-    const coarse = pruneCandidates(list, 32);
+    const coarse = pruneCandidates(list, 48);
     const refined = [];
 
     for (const candidate of coarse) {
@@ -342,7 +342,7 @@ function scanMarkerCandidates(luma, width, height, codes) {
       }
     }
 
-    return pruneCandidates(refined, 20);
+    return pruneCandidates(refined, 32);
   });
 }
 
@@ -442,11 +442,11 @@ function fitRegisteredTransform(candidateSets, targetWidth, targetHeight) {
   // Broad triangles constrain rotation, scale and reflection more accurately.
   // Keep a few alternatives so partial crops can still register.
   triplets.sort((a, b) => b.area - a.area);
-  for (const triplet of triplets.slice(0, 16)) {
+  for (const triplet of triplets.slice(0, 48)) {
         const selectedIds = triplet.ids;
-        const first = candidateSets[selectedIds[0]];
-        const second = candidateSets[selectedIds[1]];
-        const third = candidateSets[selectedIds[2]];
+        const first = candidateSets[selectedIds[0]].slice(0, 12);
+        const second = candidateSets[selectedIds[1]].slice(0, 12);
+        const third = candidateSets[selectedIds[2]].slice(0, 12);
 
         for (const a of first) {
           for (const b of second) {
