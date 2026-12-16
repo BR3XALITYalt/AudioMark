@@ -171,8 +171,7 @@ test("detects LVONDABEAT in a 12-second clip with numeric passphrase 2323", asyn
   const encoded = await embedWatermark({
     ...source,
     message,
-    key,
-    strength: 0.12
+    key
   });
 
   assert.equal(encoded.repeats, 2);
