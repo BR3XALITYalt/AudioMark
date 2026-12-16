@@ -216,9 +216,8 @@ function makeRingOffsets(radius, width) {
   return rings.map(ring => Int32Array.from(ring));
 }
 
-function scoreRingCode(means, code) {
-  // Remove smooth radial brightness changes caused by the host image before
-  // correlating the high-frequency keyed ring sequence.
+function detrendRingMeans(means) {
+  // Remove smooth radial brightness changes caused by the host image.
   const matrix = [];
   const values = [];
   for (let ring = 0; ring < RING_COUNT; ring++) {
@@ -227,28 +226,35 @@ function scoreRingCode(means, code) {
     values.push(means[ring]);
   }
 
-  const trend = solve3(
-    matrix.reduce((sum, row) => {
-      for (let i = 0; i < 3; i++) {
-        for (let j = 0; j < 3; j++) sum[i][j] += row[i] * row[j];
-      }
-      return sum;
-    }, [[0,0,0],[0,0,0],[0,0,0]]),
-    matrix.reduce((sum, row, index) => {
-      for (let i = 0; i < 3; i++) sum[i] += row[i] * values[index];
-      return sum;
-    }, [0,0,0])
-  );
-  if (!trend) return { score: 0, correlation: 0 };
+  const normal = [[0,0,0],[0,0,0],[0,0,0]];
+  const rhs = [0,0,0];
+  for (let row = 0; row < RING_COUNT; row++) {
+    const basis = matrix[row];
+    for (let i = 0; i < 3; i++) {
+      rhs[i] += basis[i] * values[row];
+      for (let j = 0; j < 3; j++) normal[i][j] += basis[i] * basis[j];
+    }
+  }
 
+  const trend = solve3(normal, rhs);
+  if (!trend) return null;
+
+  const residuals = new Float64Array(RING_COUNT);
+  for (let ring = 0; ring < RING_COUNT; ring++) {
+    const t = (2 * ring / (RING_COUNT - 1)) - 1;
+    residuals[ring] = means[ring] -
+      (trend[0] + trend[1] * t + trend[2] * t * t);
+  }
+  return residuals;
+}
+
+function scoreRingCode(residuals, code) {
+  if (!residuals) return { score: 0, correlation: 0 };
   let dot = 0;
   let energy = 0;
   for (let ring = 0; ring < RING_COUNT; ring++) {
-    const t = (2 * ring / (RING_COUNT - 1)) - 1;
-    const predicted = trend[0] + trend[1] * t + trend[2] * t * t;
-    const residual = means[ring] - predicted;
-    dot += residual * (((code >>> ring) & 1) ? 1 : -1);
-    energy += residual * residual;
+    dot += residuals[ring] * (((code >>> ring) & 1) ? 1 : -1);
+    energy += residuals[ring] * residuals[ring];
   }
 
   return {
@@ -272,7 +278,7 @@ function scoreMarkerAt(luma, width, centerX, centerY, rings, code) {
     means[ring] = sum / offsets.length;
   }
 
-  return scoreRingCode(means, code);
+  return scoreRingCode(detrendRingMeans(means), code);
 }
 
 function addTopCandidate(list, candidate, limit = 256) {
@@ -345,9 +351,10 @@ function scanMarkerCandidates(luma, width, height, codes) {
         }
         if (!valid) continue;
 
-        const measured = codes.map(code => scoreRingCode(ringMeans, code));
-        for (let markerId = 0; markerId < measured.length; markerId++) {
-          const { score, correlation } = measured[markerId];
+        const residuals = detrendRingMeans(ringMeans);
+        if (!residuals) continue;
+        for (let markerId = 0; markerId < codes.length; markerId++) {
+          const { score, correlation } = scoreRingCode(residuals, codes[markerId]);
           if (score > 0 && correlation > 0) {
             addTopCandidate(candidates[markerId], {
               x, y, radius, score, correlation
