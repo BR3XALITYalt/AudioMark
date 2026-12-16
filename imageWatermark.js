@@ -1,6 +1,12 @@
+import {
+  embedImageSyncMarkers,
+  registerImageFromSyncMarkers
+} from "./imageRegistration.js";
+
 const MAX_MESSAGE_BYTES = 12;
 const MAGIC = [0x41, 0x4d, 0x49, 0x4d];
-const VERSION = 4;
+const VERSION = 5;
+const LEGACY_VERSION = 4;
 const MAX_PACKET_BITS = (8 + MAX_MESSAGE_BYTES) * 8;
 const CANONICAL_MAX_DIMENSION = 512;
 const MIN_IMAGE_DIMENSION = 224;
@@ -345,7 +351,7 @@ function makeBitReaders(scoreSets) {
 function parseHeader(bitReader) {
   const header = readBytes(bitReader, 6);
   if (!MAGIC.every((value, index) => header[index] === value) ||
-      header[4] !== VERSION || header[5] < 1 || header[5] > MAX_MESSAGE_BYTES) {
+      (header[4] !== VERSION && header[4] !== LEGACY_VERSION) || header[5] < 1 || header[5] > MAX_MESSAGE_BYTES) {
     return null;
   }
   return header[5];
@@ -534,6 +540,15 @@ export async function embedImageWatermark({ pixels, width, height, message, key 
     );
   }
 
+  const syncMarkers = await embedImageSyncMarkers({
+    pixels: output,
+    width,
+    height,
+    gridWidth: grid.width,
+    gridHeight: grid.height,
+    key
+  });
+
   const carriersEmbedded = LAYERS.reduce(
     (total, layer) => total + bits.length * plans[layer.id].repeats,
     0
@@ -551,7 +566,8 @@ export async function embedImageWatermark({ pixels, width, height, message, key 
       strength: layer.strength,
       copiesPerBit: plans[layer.id].repeats
     })),
-    method: "keyed multi-scale pixel spread"
+    method: "keyed multi-scale pixel spread with invisible registration",
+    syncMarkers: syncMarkers.count
   };
 }
 
@@ -566,6 +582,38 @@ export async function detectImageWatermark({ pixels, width, height, key, searchS
     directPlanSet.plans, false
   );
   if (direct) return direct;
+
+  if (searchScreenshot) {
+    const registered = await registerImageFromSyncMarkers({
+      pixels, width, height, key
+    });
+
+    if (registered) {
+      const registeredPlanSet = await getPlansForRegion(
+        key, registered.width, registered.height, cache
+      );
+      const decoded = await decodeRegion(
+        registered.pixels,
+        registered.width,
+        registered.height,
+        0, 0, registered.width, registered.height,
+        registeredPlanSet.plans,
+        false
+      );
+
+      if (decoded) {
+        decoded.registration = {
+          rotationDegrees: registered.rotationDegrees,
+          scale: registered.scale,
+          mirrored: registered.mirrored,
+          markersUsed: registered.markersUsed,
+          residual: registered.residual,
+          position: registered.position
+        };
+        return decoded;
+      }
+    }
+  }
 
   if (searchScreenshot && height > width) {
     const found = await searchScreenshotRegion(pixels, width, height, key, cache);
