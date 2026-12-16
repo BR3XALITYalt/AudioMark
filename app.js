@@ -406,10 +406,18 @@ detectButton.addEventListener("click", async () => {
       result = await detectImageWatermark({ ...image, key });
 
       if (result.detected) {
+        const registration = result.registration;
+        const alignment = registration
+          ? " · aligned: " + Math.round(registration.rotationDegrees) + "°, " +
+            registration.scale.toFixed(2) + "×" +
+            (registration.mirrored ? ", mirrored" : "") +
+            " · " + registration.markersUsed + "/9 reference markers"
+          : "";
+
         setStatus(
           detectStatus,
           "Image watermark detected: " + result.message +
-          " · decoder: " + result.layersUsed + ".",
+          " · decoder: " + result.layersUsed + alignment + ".",
           "success"
         );
       } else {
