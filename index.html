@@ -52,7 +52,7 @@
         <input id="strength" type="range" min="0.006" max="0.120" step="0.001" value="0.120">
         <p class="hint">Higher values may improve detection but increase the chance of audible artifacts.</p>
       </div>
-      <p class="hint image-note">Images use a keyed Sierpiński-triangle carrier with three spatial copies per bit. The 12-character image limit keeps enough carrier blocks for redundancy. JPEG quality 85 matches BitChat Android's current outgoing-image setting.</p>
+      <p class="hint image-note">Images use an invisible, keyed three-scale pixel carrier. The 1×1 pixel layer is strongest, the 2×2 block layer is weaker, and the 4×4 block layer is weakest. The larger blocks add redundancy for recovery after resizing and compression. JPEG quality 85 matches BitChat Android's current outgoing-image setting.</p>
 
       <div id="image-export-controls" hidden>
         <label for="image-format">Image export format</label>
@@ -95,7 +95,7 @@
 
     <section class="notes" aria-labelledby="about-heading">
       <h2 id="about-heading">How it works</h2>
-      <p>AudioMark encodes audio messages into keyed packets, then spreads each bit across a pseudo-random, band-limited carrier. The carrier is added at a low level, with its strength adjusted according to local energy in the selected frequency band so the music is more likely to mask it. For images, packet bits are embedded in two orthogonal low-frequency carriers at each node of a keyed Sierpiński triangle, with three repeated copies per bit. Detection can search large screenshot regions for the embedded image. Audio and image watermarks use separate methods and have different resilience characteristics.</p>
+      <p>AudioMark encodes audio messages into keyed packets, then spreads each bit across a pseudo-random, band-limited carrier. The carrier is added at a low level, with its strength adjusted according to local energy in the selected frequency band so the music is more likely to mask it. For images, packet bits are spread through three keyed spatial layers: 1×1 pixel adjustments, weaker 2×2 block adjustments, and the weakest 4×4 block adjustments. The coarser layers add redundant observations for error correction after resizing and compression. Detection can search large screenshot regions for the embedded image. Audio and image watermarks use separate methods and have different resilience characteristics.</p>
     </section>
 
     <footer>
