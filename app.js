@@ -18,6 +18,11 @@ const encodeProgress = $("encode-progress");
 const encodeDownload = $("encode-download");
 const outputAudio = $("output-audio");
 const outputImage = $("output-image");
+const imageExportControls = $("image-export-controls");
+const imageFormat = $("image-format");
+const jpegQualityControl = $("jpeg-quality-control");
+const jpegQuality = $("jpeg-quality");
+const jpegQualityValue = $("jpeg-quality-value");
 
 const detectKey = $("detect-key");
 const detectButton = $("detect-button");
@@ -124,7 +129,7 @@ async function decodeImageFile(file) {
   }
 }
 
-function encodeImagePng(pixels, width, height) {
+function encodeImage(pixels, width, height, format, quality) {
   return new Promise((resolve, reject) => {
     const canvas = document.createElement("canvas");
     canvas.width = width;
@@ -137,11 +142,22 @@ function encodeImagePng(pixels, width, height) {
 
     const imageData = context.createImageData(width, height);
     imageData.data.set(pixels);
+
+    if (format === "image/jpeg") {
+      for (let i = 0; i < imageData.data.length; i += 4) {
+        const alpha = imageData.data[i + 3] / 255;
+        imageData.data[i] = imageData.data[i] * alpha + 255 * (1 - alpha);
+        imageData.data[i + 1] = imageData.data[i + 1] * alpha + 255 * (1 - alpha);
+        imageData.data[i + 2] = imageData.data[i + 2] * alpha + 255 * (1 - alpha);
+        imageData.data[i + 3] = 255;
+      }
+    }
+
     context.putImageData(imageData, 0, 0);
     canvas.toBlob((blob) => {
       if (blob) resolve(blob);
-      else reject(new Error("The browser could not export the watermarked PNG."));
-    }, "image/png");
+      else reject(new Error("The browser could not export the watermarked image."));
+    }, format, quality);
   });
 }
 
@@ -201,6 +217,14 @@ function updateMessageEstimate() {
 messageInput.addEventListener("input", updateMessageEstimate);
 updateMessageEstimate();
 
+imageFormat.addEventListener("change", () => {
+  jpegQualityControl.hidden = imageFormat.value !== "image/jpeg";
+});
+
+jpegQuality.addEventListener("input", () => {
+  jpegQualityValue.textContent = Math.round(Number(jpegQuality.value) * 100) + "%";
+});
+
 mediaFile.addEventListener("change", () => {
   const file = mediaFile.files[0];
 
@@ -217,6 +241,7 @@ mediaFile.addEventListener("change", () => {
     mediaFileName.textContent = "No file selected";
     mediaPreview.hidden = true;
     strengthControl.hidden = false;
+    imageExportControls.hidden = true;
     return;
   }
 
@@ -230,8 +255,10 @@ mediaFile.addEventListener("change", () => {
 
   mediaFileName.textContent = file.name + " · " + size + " · " + kind;
   strengthControl.hidden = kind !== "audio";
+  imageExportControls.hidden = kind !== "image";
 
   if (kind === "image") {
+    jpegQualityControl.hidden = imageFormat.value !== "image/jpeg";
     currentPreviewUrl = URL.createObjectURL(file);
     mediaPreview.src = currentPreviewUrl;
     mediaPreview.hidden = false;
@@ -306,14 +333,17 @@ encodeButton.addEventListener("click", async () => {
         key
       });
 
-      setStatus(encodeStatus, "Writing PNG image…");
-      const blob = await encodeImagePng(result.pixels, result.width, result.height);
+      const format = imageFormat.value;
+      const quality = Number(jpegQuality.value);
+      const extension = format === "image/jpeg" ? "jpg" : "png";
+      setStatus(encodeStatus, "Exporting watermarked " + extension.toUpperCase() + "…");
+      const blob = await encodeImage(result.pixels, result.width, result.height, format, quality);
       if (currentOutputUrl) URL.revokeObjectURL(currentOutputUrl);
       currentOutputUrl = URL.createObjectURL(blob);
 
       encodeDownload.href = currentOutputUrl;
-      encodeDownload.download = baseName(file.name) + ".audiomark.png";
-      encodeDownload.textContent = "Download watermarked PNG";
+      encodeDownload.download = baseName(file.name) + ".audiomark." + extension;
+      encodeDownload.textContent = "Download watermarked " + extension.toUpperCase();
       encodeDownload.hidden = false;
 
       outputImage.src = currentOutputUrl;
@@ -321,8 +351,8 @@ encodeButton.addEventListener("click", async () => {
 
       setStatus(
         encodeStatus,
-        "Finished. The image watermark was embedded across RGB pixel bits (" +
-        result.bitsEmbedded + " message bits, three copies per bit). Exported as PNG.",
+        "Finished. " + result.blocksEmbedded + " keyed low-frequency blocks carry the watermark, with " +
+        result.copiesPerBit + " copies per bit. Exported as " + extension.toUpperCase() + ".",
         "success"
       );
     }
