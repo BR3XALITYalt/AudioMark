@@ -122,7 +122,7 @@ function filterBand(input, sampleRate) {
   return output;
 }
 
-function makeCarrier(seedWords, bitPosition, length, sampleRate) {
+function makeCarrier(seedWords, bitPosition, length, sampleRate, detector = false) {
   const random = xoshiro128(seedWords, bitPosition);
   const highpass = makeBiquad("highpass", 1200, sampleRate);
   const lowpass = makeBiquad("lowpass", Math.min(5100, sampleRate * 0.42), sampleRate);
@@ -162,7 +162,7 @@ function makeCarrier(seedWords, bitPosition, length, sampleRate) {
     for (let i = 0; i < length; i++) carrier[i] *= scale;
   }
 
-  return carrier;
+  return detector ? filterBand(carrier, sampleRate) : carrier;
 }
 
 function crc16(bytes) {
@@ -244,12 +244,12 @@ function getRepeatCount(frameCount, sampleRate, packetBits) {
   return Math.floor(frameCount / (sampleRate * BLOCK_SECONDS * packetBits));
 }
 
-function getCarrier(cache, seedWords, bitPosition, length, sampleRate) {
-  const cacheKey = bitPosition + ":" + length;
+function getCarrier(cache, seedWords, bitPosition, length, sampleRate, detector) {
+  const cacheKey = bitPosition + ":" + length + ":" + (detector ? "d" : "e");
   let carrier = cache.get(cacheKey);
 
   if (!carrier) {
-    carrier = makeCarrier(seedWords, bitPosition, length, sampleRate);
+    carrier = makeCarrier(seedWords, bitPosition, length, sampleRate, detector);
     cache.set(cacheKey, carrier);
   }
 
@@ -311,7 +311,7 @@ export async function embedWatermark({
     if (bandRms >= QUIET_FLOOR) {
       const bitPosition = block % packetBits;
       const carrier = getCarrier(
-        carrierCache, seedWords, bitPosition, length, sampleRate
+        carrierCache, seedWords, bitPosition, length, sampleRate, false
       );
       const bitSign = bits[bitPosition] ? 1 : -1;
       const gain = Math.min(bandRms * strength, MAX_ADDITION_RMS);
@@ -404,7 +404,7 @@ export async function detectWatermark({
       const bitPosition = block % packetBits;
       if (signalEnergy > QUIET_FLOOR * QUIET_FLOOR * length) {
         const reference = getCarrier(
-          carrierCache, seedWords, bitPosition, length, sampleRate
+          carrierCache, seedWords, bitPosition, length, sampleRate, true
         );
 
         let dot = 0;
