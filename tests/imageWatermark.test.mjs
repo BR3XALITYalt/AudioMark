@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { webcrypto } from 'node:crypto';
-import { embedImageWatermark, detectImageWatermark } from '../imageWatermark.js';
+import { embedImageWatermark, detectImageWatermark, debugImageWatermarkDecode } from '../imageWatermark.js';
 import { embedLegacyImageWatermarkV3 } from '../legacyImageWatermarkV3.js';
 
 if (!globalThis.crypto?.subtle) globalThis.crypto = webcrypto;
@@ -137,6 +137,14 @@ test('multi-scale carrier decodes the untouched source image', async () => {
     key: KEY,
     searchScreenshot: false
   });
+  if (!result.detected) {
+    console.log("V7_DIRECT_DIAG", JSON.stringify(await debugImageWatermarkDecode({
+      pixels: encoded.pixels,
+      width: SOURCE_WIDTH,
+      height: SOURCE_HEIGHT,
+      key: KEY
+    })));
+  }
   assert.equal(result.detected, true);
   assert.equal(result.message, MESSAGE);
 });
