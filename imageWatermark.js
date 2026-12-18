@@ -7,8 +7,8 @@ import { detectLegacyImageWatermarkV3 } from "./legacyImageWatermarkV3.js";
 
 const MAX_MESSAGE_BYTES = 12;
 const MAGIC = [0x41, 0x4d, 0x49, 0x4d];
-const VERSION = 6;
-const LEGACY_VERSIONS = new Set([4, 5]);
+const VERSION = 7;
+const LEGACY_VERSIONS = new Set([4, 5, 6]);
 const MAX_PACKET_BITS = (8 + MAX_MESSAGE_BYTES) * 8;
 const CANONICAL_MAX_DIMENSION = 512;
 const MIN_IMAGE_DIMENSION = 224;
@@ -234,7 +234,15 @@ function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, origi
         if (reservedMask[gy * gridWidth + gx]) continue;
       }
 
-      const adjustment = ditheredAdjustment(delta, px, py, size);
+      // V7 uses one-sided modulation. The logical carrier polarity decides
+      // whether this cell is shifted; host brightness decides the safe direction.
+      // This preserves both bit states in pure black and pure white artwork.
+      if (delta <= 0) continue;
+      const hostLuma = originalPixels
+        ? luminanceAt(originalPixels, offset)
+        : luminanceAt(pixels, offset);
+      const direction = hostLuma < 127.5 ? 1 : -1;
+      const adjustment = direction * ditheredAdjustment(Math.abs(delta), px, py, size);
       if (adjustment === 0) continue;
 
       // Bound the total payload plus registration change against the original.
@@ -323,7 +331,9 @@ function localResidual(integral, gridWidth, gridHeight, x, y, size) {
 
   if (ringArea <= 0) return 0;
   const ringSum = rectangleSum(integral, stride, outerX0, outerY0, outerX1, outerY1) - innerSum;
-  return innerSum / innerArea - ringSum / ringArea;
+  const residual = innerSum / innerArea - ringSum / ringArea;
+  const hostDirection = innerSum / innerArea < 127.5 ? 1 : -1;
+  return { residual, hostDirection };
 }
 
 function applyLayer(output, width, height, gridWidth, gridHeight, plan, bits, reservedMask = null, originalPixels = null, originX = 0, originY = 0, regionWidth = width, regionHeight = height) {
@@ -344,13 +354,16 @@ function applyLayer(output, width, height, gridWidth, gridHeight, plan, bits, re
   }
 }
 
-function readLayerScores(integral, gridWidth, gridHeight, plan, bitCount) {
+function readLayerScores(integral, gridWidth, gridHeight, plan, bitCount, adaptiveHost = false) {
   const sums = new Float64Array(bitCount);
   for (let i = 0; i < bitCount * plan.repeats; i++) {
     const position = plan.positions[i];
     const x = (position % plan.columns) * plan.size;
     const y = Math.floor(position / plan.columns) * plan.size;
-    const residual = localResidual(integral, gridWidth, gridHeight, x, y, plan.size);
+    const measured = localResidual(integral, gridWidth, gridHeight, x, y, plan.size);
+    const residual = adaptiveHost
+      ? measured.residual * measured.hostDirection
+      : measured.residual;
     sums[Math.floor(i / plan.repeats)] += residual * plan.polarities[i];
   }
 
@@ -404,17 +417,19 @@ function makeBitReaders(scoreSets) {
 function parseHeader(bitReader) {
   const header = readBytes(bitReader, 6);
   if (!MAGIC.every((value, index) => header[index] === value) ||
-      (header[4] !== VERSION && !LEGACY_VERSIONS.has(header[4])) || header[5] < 1 || header[5] > MAX_MESSAGE_BYTES) {
+      (header[4] !== VERSION && !LEGACY_VERSIONS.has(header[4])) ||
+      header[5] < 1 || header[5] > MAX_MESSAGE_BYTES) {
     return null;
   }
-  return header[5];
+  return { version: header[4], messageLength: header[5] };
 }
 
-function decodeFromScores(scoreSets) {
+function decodeFromScores(scoreSets, acceptedVersions) {
   for (const candidate of makeBitReaders(scoreSets)) {
-    const messageLength = parseHeader(candidate.read);
-    if (messageLength === null) continue;
+    const header = parseHeader(candidate.read);
+    if (!header || !acceptedVersions.has(header.version)) continue;
 
+    const messageLength = header.messageLength;
     const packetLength = 8 + messageLength;
     const packet = readBytes(candidate.read, packetLength);
     const body = packet.slice(4, 6 + messageLength);
@@ -432,7 +447,12 @@ function decodeFromScores(scoreSets) {
       message += String.fromCharCode(code);
     }
     if (valid) {
-      return { message, layersUsed: candidate.name, packetLength };
+      return {
+        message,
+        layersUsed: candidate.name,
+        packetLength,
+        formatVersion: header.version
+      };
     }
   }
   return null;
@@ -447,12 +467,18 @@ function measureRegion(pixels, width, height, originX, originY, regionWidth, reg
   );
   const integral = buildIntegralImage(luma, size.width, size.height);
   const scores = {};
+  const adaptiveScores = {};
 
   for (const layer of LAYERS) {
-    scores[layer.id] = readLayerScores(integral, size.width, size.height, plans[layer.id], bitCount);
+    scores[layer.id] = readLayerScores(
+      integral, size.width, size.height, plans[layer.id], bitCount, false
+    );
+    adaptiveScores[layer.id] = readLayerScores(
+      integral, size.width, size.height, plans[layer.id], bitCount, true
+    );
   }
 
-  return { scores, gridWidth: size.width, gridHeight: size.height };
+  return { scores, adaptiveScores, gridWidth: size.width, gridHeight: size.height };
 }
 
 async function getPlansForRegion(key, regionWidth, regionHeight, cache, reserveSyncMarkers = true) {
@@ -477,12 +503,18 @@ async function decodeRegion(pixels, width, height, originX, originY, regionWidth
     regionWidth, regionHeight, plans, MAX_PACKET_BITS
   );
 
-  const decoded = decodeFromScores(measured.scores);
+  // V7 uses host-adaptive one-sided modulation. Earlier versions used
+  // signed modulation and must retain their original decoding path.
+  const decoded = decodeFromScores(
+    measured.adaptiveScores,
+    new Set([VERSION])
+  ) || decodeFromScores(measured.scores, LEGACY_VERSIONS);
   if (!decoded) return null;
 
   return {
     detected: true,
     message: decoded.message,
+    formatVersion: decoded.formatVersion,
     layersUsed: decoded.layersUsed,
     method: "keyed multi-scale pixel spread",
     copies: 3,
