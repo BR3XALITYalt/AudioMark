@@ -236,10 +236,11 @@ sys.stdout.buffer.write(canvas.convert('RGBA').tobytes())
 });
 
 test('decodes legacy v3 images directly without screenshot scanning', async () => {
+  // The old Sierpiński carrier needs larger blocks than the newer pixel format.
   const legacy = await embedLegacyImageWatermarkV3({
-    pixels: makeTestImage(224, 224),
-    width: 224,
-    height: 224,
+    pixels: makeTestImage(SOURCE_WIDTH, SOURCE_HEIGHT),
+    width: SOURCE_WIDTH,
+    height: SOURCE_HEIGHT,
     message: 'OLDTEST',
     key: KEY
   });
