@@ -401,11 +401,9 @@ function makeBitReaders(scoreSets) {
     {
       name: "combined",
       read: (index) => {
-        const p = pixel[index] >= 0;
-        const middle = block2[index] >= 0;
-        const coarse = block4[index] >= 0;
-        const vote = (p ? 2 : -2) + (middle ? 1 : -1) + (coarse ? 1 : -1);
-        return vote === 0 ? p : vote > 0;
+        // Keep soft confidence. A weak pixel-layer error must not overrule
+        // stronger agreeing evidence from the 2x2 and 4x4 redundancy layers.
+        return pixel[index] + block2[index] + block4[index] >= 0;
       }
     },
     {
