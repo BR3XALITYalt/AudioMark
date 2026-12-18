@@ -3,6 +3,7 @@ import {
   createImageSyncMask,
   registerImageFromSyncMarkers
 } from "./imageRegistration.js";
+import { detectLegacyImageWatermarkV3 } from "./legacyImageWatermarkV3.js";
 
 const MAX_MESSAGE_BYTES = 12;
 const MAGIC = [0x41, 0x4d, 0x49, 0x4d];
@@ -547,7 +548,7 @@ export async function embedImageWatermark({ pixels, width, height, message, key 
   };
 }
 
-export async function detectImageWatermark({ pixels, width, height, key, searchScreenshot = true }) {
+export async function detectImageWatermark({ pixels, width, height, key, searchScreenshot = false }) {
   validateImage(pixels, width, height);
   if (!key || key.length < 4) throw new Error("Enter the same passphrase used during encoding.");
 
@@ -573,6 +574,16 @@ export async function detectImageWatermark({ pixels, width, height, key, searchS
   if (legacyDirect) {
     legacyDirect.syncMarkers = false;
     return legacyDirect;
+  }
+
+  // Keep old v3 Sierpiński files readable. This is decode-only compatibility;
+  // all new embeds continue to use the invisible three-scale pixel carrier.
+  const legacyV3 = await detectLegacyImageWatermarkV3({
+    pixels, width, height, key, searchScreenshot: false
+  });
+  if (legacyV3.detected) {
+    legacyV3.formatVersion = 3;
+    return legacyV3;
   }
 
   if (searchScreenshot) {
