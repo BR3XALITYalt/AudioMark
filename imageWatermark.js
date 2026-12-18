@@ -593,6 +593,51 @@ export async function embedImageWatermark({ pixels, width, height, message, key 
   };
 }
 
+export async function debugImageWatermarkDecode({ pixels, width, height, key }) {
+  validateImage(pixels, width, height);
+  const cache = new Map();
+  const planSet = await getPlansForRegion(key, width, height, cache, true);
+  const measured = measureRegion(
+    pixels, width, height, 0, 0, width, height,
+    planSet.plans, MAX_PACKET_BITS
+  );
+
+  const inspect = (scores, acceptedVersions) => makeBitReaders(scores).map(candidate => {
+    const headerBytes = readBytes(candidate.read, 6);
+    const header = parseHeader(candidate.read);
+    return {
+      reader: candidate.name,
+      headerBytes: Array.from(headerBytes),
+      parsedHeader: header,
+      accepted: Boolean(header && acceptedVersions.has(header.version))
+    };
+  });
+
+  const layerStats = {};
+  for (const mode of ["scores", "adaptiveScores"]) {
+    layerStats[mode] = {};
+    for (const layer of LAYERS) {
+      const values = measured[mode][layer.id];
+      layerStats[mode][layer.id] = {
+        min: Math.min(...values),
+        max: Math.max(...values),
+        mean: values.reduce((sum, value) => sum + value, 0) / values.length,
+        positive: values.filter(value => value >= 0).length,
+        first24: Array.from(values.slice(0, 24))
+      };
+    }
+  }
+
+  return {
+    grid: { width: measured.gridWidth, height: measured.gridHeight },
+    adaptiveReaders: inspect(measured.adaptiveScores, new Set([VERSION])),
+    legacyReaders: inspect(measured.scores, LEGACY_VERSIONS),
+    layerStats,
+    adaptiveDecode: decodeFromScores(measured.adaptiveScores, new Set([VERSION])),
+    legacyDecode: decodeFromScores(measured.scores, LEGACY_VERSIONS)
+  };
+}
+
 export async function detectImageWatermark({ pixels, width, height, key, searchScreenshot = false }) {
   validateImage(pixels, width, height);
   if (!key || key.length < 4) throw new Error("Enter the same passphrase used during encoding.");
