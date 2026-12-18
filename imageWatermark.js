@@ -617,5 +617,7 @@ export async function detectImageWatermark({ pixels, width, height, key, searchS
     }
   }
 
-  return noWatermark("No multi-scale image watermark found. The image may have been recompressed, resized, cropped, or displayed inside a screenshot whose image region could not be located.");
+  return noWatermark(searchScreenshot
+    ? "No image watermark found. The image may have been recompressed, resized, cropped, or the screenshot preview could not be registered."
+    : "No direct image watermark found. Screenshot search is off; enable it only when checking a screenshot containing a watermarked image.");
 }
