@@ -338,10 +338,14 @@ function localResidual(integral, gridWidth, gridHeight, x, y, size) {
   const innerSum = rectangleSum(integral, stride, x0, y0, x1, y1);
   const ringArea = outerArea - innerArea;
 
-  if (ringArea <= 0) return 0;
+  if (ringArea <= 0) return { residual: 0, hostDirection: 1 };
   const ringSum = rectangleSum(integral, stride, outerX0, outerY0, outerX1, outerY1) - innerSum;
-  const residual = innerSum / innerArea - ringSum / ringArea;
-  const hostDirection = innerSum / innerArea < 127.5 ? 1 : -1;
+  const ringMean = ringSum / ringArea;
+  const residual = innerSum / innerArea - ringMean;
+
+  // The carrier cell may have moved across mid-gray after encoding. Estimate
+  // its original brightness from the surrounding ring, which excludes it.
+  const hostDirection = ringMean < 127.5 ? 1 : -1;
   return { residual, hostDirection };
 }
 
