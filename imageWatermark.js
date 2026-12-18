@@ -235,13 +235,20 @@ function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, origi
       }
 
       // V7 uses one-sided modulation. The logical carrier polarity decides
-      // whether this cell is shifted; host brightness decides the safe direction.
-      // This preserves both bit states in pure black and pure white artwork.
+      // whether this cell is shifted; block-average host brightness decides
+      // which physical direction has room in the 0-255 range.
       if (delta <= 0) continue;
-      const hostLuma = originalPixels
-        ? luminanceAt(originalPixels, offset)
-        : luminanceAt(pixels, offset);
-      const direction = hostLuma < 127.5 ? 1 : -1;
+      let hostLuma = 0;
+      let hostCount = 0;
+      const hostSource = originalPixels || pixels;
+      for (let sampleY = bounds.y0; sampleY < bounds.y1; sampleY++) {
+        let sampleOffset = (sampleY * width + bounds.x0) * 4;
+        for (let sampleX = bounds.x0; sampleX < bounds.x1; sampleX++, sampleOffset += 4) {
+          hostLuma += luminanceAt(hostSource, sampleOffset);
+          hostCount++;
+        }
+      }
+      const direction = hostCount && hostLuma / hostCount < 127.5 ? 1 : -1;
       const adjustment = direction * ditheredAdjustment(Math.abs(delta), px, py, size);
       if (adjustment === 0) continue;
 
