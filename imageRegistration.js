@@ -28,7 +28,7 @@ async function createMarkerCodes(key) {
   const codes = [];
   for (let markerId = 0; markerId < MARKER_ROWS * MARKER_COLUMNS; markerId++) {
     const material = new TextEncoder().encode(
-      key + "\\u0000AudioMark-invisible-registration-v5:" + markerId
+      key + "\\u0000AudioMark-invisible-registration-v6:" + markerId
     );
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", material));
     const random = makeRandom(digest);
@@ -133,22 +133,35 @@ export async function embedImageSyncMarkers({
             width, height, gridWidth, gridHeight
           );
 
-          for (let py = bounds.y0; py < bounds.y1; py++) {
-            let offset = (py * width + bounds.x0) * 4;
-            for (let px = bounds.x0; px < bounds.x1; px++, offset += 4) {
-              if (pixels[offset + 3] === 0) continue;
-              const adjustment = ditheredStep(polarity * MARKER_STRENGTH, px, py);
-              if (adjustment === 0) continue;
+          if (polarity > 0) {
+            let hostLuma = 0;
+            let hostCount = 0;
+            for (let py = bounds.y0; py < bounds.y1; py++) {
+              let offset = (py * width + bounds.x0) * 4;
+              for (let px = bounds.x0; px < bounds.x1; px++, offset += 4) {
+                hostLuma += luminanceAt(originalPixels, offset);
+                hostCount++;
+              }
+            }
+            const direction = hostCount && hostLuma / hostCount < 127.5 ? 1 : -1;
 
-              if (
-                Math.abs(pixels[offset] + adjustment - originalPixels[offset]) > 4 ||
-                Math.abs(pixels[offset + 1] + adjustment - originalPixels[offset + 1]) > 4 ||
-                Math.abs(pixels[offset + 2] + adjustment - originalPixels[offset + 2]) > 4
-              ) continue;
+            for (let py = bounds.y0; py < bounds.y1; py++) {
+              let offset = (py * width + bounds.x0) * 4;
+              for (let px = bounds.x0; px < bounds.x1; px++, offset += 4) {
+                if (pixels[offset + 3] === 0) continue;
+                const adjustment = direction * ditheredStep(MARKER_STRENGTH, px, py);
+                if (adjustment === 0) continue;
 
-              pixels[offset] = Math.max(0, Math.min(255, pixels[offset] + adjustment));
-              pixels[offset + 1] = Math.max(0, Math.min(255, pixels[offset + 1] + adjustment));
-              pixels[offset + 2] = Math.max(0, Math.min(255, pixels[offset + 2] + adjustment));
+                if (
+                  Math.abs(pixels[offset] + adjustment - originalPixels[offset]) > 4 ||
+                  Math.abs(pixels[offset + 1] + adjustment - originalPixels[offset + 1]) > 4 ||
+                  Math.abs(pixels[offset + 2] + adjustment - originalPixels[offset + 2]) > 4
+                ) continue;
+
+                pixels[offset] = Math.max(0, Math.min(255, pixels[offset] + adjustment));
+                pixels[offset + 1] = Math.max(0, Math.min(255, pixels[offset + 1] + adjustment));
+                pixels[offset + 2] = Math.max(0, Math.min(255, pixels[offset + 2] + adjustment));
+              }
             }
           }
         }
@@ -239,12 +252,14 @@ function scorePatchAt(luma, width, height, centerX, centerY, chipSize, code, coa
 
   const trend = solve3(normal, rhs);
   if (!trend) return { score: 0, correlation: 0 };
+  const patchMean = values.reduce((sum, value) => sum + value, 0) / values.length;
+  const hostDirection = patchMean < 127.5 ? 1 : -1;
   let dot = 0;
   let energy = 0;
   for (let i = 0; i < values.length; i++) {
     const basis = coordinates[i];
     const predicted = trend[0] + trend[1] * basis[1] + trend[2] * basis[2];
-    const residual = values[i] - predicted;
+    const residual = (values[i] - predicted) * hostDirection;
     dot += residual * signs[i];
     energy += residual * residual;
   }
