@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { webcrypto } from 'node:crypto';
 import { embedImageWatermark, detectImageWatermark } from '../imageWatermark.js';
+import { embedLegacyImageWatermarkV3 } from '../legacyImageWatermarkV3.js';
 import { debugImageRegistration } from '../imageRegistration.js';
 
 if (!globalThis.crypto?.subtle) globalThis.crypto = webcrypto;
@@ -240,6 +241,26 @@ sys.stdout.buffer.write(canvas.convert('RGBA').tobytes())
   assert.equal(result.detected, true, result.reason);
   assert.equal(result.message, MESSAGE);
   assert.ok(result.registration);
+});
+
+test('decodes legacy v3 images directly without screenshot scanning', async () => {
+  const legacy = await embedLegacyImageWatermarkV3({
+    pixels: makeTestImage(224, 224),
+    width: 224,
+    height: 224,
+    message: 'OLDTEST',
+    key: KEY
+  });
+  const result = await detectImageWatermark({
+    pixels: legacy.pixels,
+    width: legacy.width,
+    height: legacy.height,
+    key: KEY,
+    searchScreenshot: false
+  });
+  assert.equal(result.detected, true, result.reason);
+  assert.equal(result.message, 'OLDTEST');
+  assert.equal(result.formatVersion, 3);
 });
 
 test('rejects an incorrect passphrase', async () => {
