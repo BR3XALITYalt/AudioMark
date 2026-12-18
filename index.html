@@ -81,12 +81,18 @@
     <section class="panel tab-panel" id="decode-panel" role="tabpanel"
       aria-labelledby="decode-tab" hidden>
       <h2>Detect a watermark</h2>
-      <p class="intro">Select an original, BitChat-transferred image, or full chat screenshot. The detector searches for a large embedded image preview inside screenshots.</p>
+      <p class="intro">Select an original or transferred image. Screenshot and geometric recovery can be enabled when needed.</p>
 
       <label for="detect-key">Watermark passphrase</label>
       <input id="detect-key" type="password" autocomplete="off"
         placeholder="Enter the encoding passphrase">
       <p class="hint">Use the same passphrase that was used during encoding.</p>
+
+      <label class="checkbox-row" for="image-recovery">
+        <input id="image-recovery" type="checkbox">
+        Try slow image recovery for rotation, mirroring, resizing, and chat screenshots
+      </label>
+      <p class="hint">Leave this off for ordinary image files. Direct and legacy-format decoding runs first either way.</p>
 
       <button id="detect-button" type="button">Detect watermark</button>
       <progress id="detect-progress" max="100" value="0"></progress>
