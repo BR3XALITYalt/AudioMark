@@ -403,7 +403,11 @@ detectButton.addEventListener("click", async () => {
       const image = await decodeImageFile(file);
 
       setStatus(detectStatus, "Searching for a keyed image signature…");
-      result = await detectImageWatermark({ ...image, key });
+      result = await detectImageWatermark({
+        ...image,
+        key,
+        searchScreenshot: $("detect-screenshot-search").checked
+      });
 
       if (result.detected) {
         const registration = result.registration;
