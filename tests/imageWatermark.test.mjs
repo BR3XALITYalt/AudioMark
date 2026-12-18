@@ -34,6 +34,18 @@ function makeTestImage(width = SOURCE_WIDTH, height = SOURCE_HEIGHT) {
   return pixels;
 }
 
+
+function makeSolidImage(width, height, value) {
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let offset = 0; offset < pixels.length; offset += 4) {
+    pixels[offset] = value;
+    pixels[offset + 1] = value;
+    pixels[offset + 2] = value;
+    pixels[offset + 3] = 255;
+  }
+  return pixels;
+}
+
 function runPython(script, pixels, width, height) {
   const result = spawnSync('python3', ['-c', script, String(width), String(height)], {
     input: Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength),
@@ -127,6 +139,43 @@ test('multi-scale carrier decodes the untouched source image', async () => {
   });
   assert.equal(result.detected, true);
   assert.equal(result.message, MESSAGE);
+});
+
+
+test('decodes saturated black and white artwork without clipping away carrier polarity', async () => {
+  for (const background of [0, 255]) {
+    const original = makeSolidImage(SOURCE_WIDTH, SOURCE_HEIGHT, background);
+    const message = background === 0 ? 'BLACKTEST' : 'WHITETEST';
+    const encoded = await embedImageWatermark({
+      pixels: original,
+      width: SOURCE_WIDTH,
+      height: SOURCE_HEIGHT,
+      message,
+      key: KEY
+    });
+
+    let maximumDelta = 0;
+    for (let i = 0; i < original.length; i += 4) {
+      for (let channel = 0; channel < 3; channel++) {
+        maximumDelta = Math.max(
+          maximumDelta,
+          Math.abs(encoded.pixels[i + channel] - original[i + channel])
+        );
+      }
+    }
+    assert.ok(maximumDelta <= 4, 'saturated image changed by ' + maximumDelta);
+
+    const result = await detectImageWatermark({
+      pixels: encoded.pixels,
+      width: SOURCE_WIDTH,
+      height: SOURCE_HEIGHT,
+      key: KEY,
+      searchScreenshot: false
+    });
+    assert.equal(result.detected, true, result.reason);
+    assert.equal(result.message, message);
+    assert.equal(result.formatVersion, 7);
+  }
 });
 
 test('survives BitChat Android downscale to 224x512 and JPEG quality 85', async () => {
