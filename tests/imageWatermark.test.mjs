@@ -4,7 +4,6 @@ import { spawnSync } from 'node:child_process';
 import { webcrypto } from 'node:crypto';
 import { embedImageWatermark, detectImageWatermark } from '../imageWatermark.js';
 import { embedLegacyImageWatermarkV3 } from '../legacyImageWatermarkV3.js';
-import { debugImageRegistration } from '../imageRegistration.js';
 
 if (!globalThis.crypto?.subtle) globalThis.crypto = webcrypto;
 
@@ -198,13 +197,6 @@ im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
 sys.stdout.buffer.write(im.tobytes())
 `, encoded.pixels, SOURCE_WIDTH, SOURCE_HEIGHT);
 
-  const diagnostic = await debugImageRegistration({
-    pixels: mirrored,
-    width: SOURCE_WIDTH,
-    height: SOURCE_HEIGHT,
-    key: KEY
-  });
-  console.log('MIRROR_REG_DIAG', JSON.stringify(diagnostic));
   const result = await detectImageWatermark({
     pixels: mirrored,
     width: SOURCE_WIDTH,
