@@ -402,11 +402,17 @@ detectButton.addEventListener("click", async () => {
       setStatus(detectStatus, "Reading image pixels…");
       const image = await decodeImageFile(file);
 
-      setStatus(detectStatus, "Searching for a keyed image signature…");
+      const recoveryEnabled = $("image-recovery").checked;
+      setStatus(
+        detectStatus,
+        recoveryEnabled
+          ? "Checking direct formats, then searching for image alignment…"
+          : "Checking direct and legacy image formats…"
+      );
       result = await detectImageWatermark({
         ...image,
         key,
-        searchScreenshot: $("detect-screenshot-search").checked
+        searchScreenshot: recoveryEnabled
       });
 
       if (result.detected) {
@@ -421,7 +427,8 @@ detectButton.addEventListener("click", async () => {
         setStatus(
           detectStatus,
           "Image watermark detected: " + result.message +
-          " · decoder: " + result.layersUsed + alignment + ".",
+          (result.formatVersion === 3 ? " · legacy v3" : "") +
+          " · decoder: " + (result.layersUsed || result.method || "legacy decoder") + alignment + ".",
           "success"
         );
       } else {
