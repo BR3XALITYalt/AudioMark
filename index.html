@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Local-first audio and image watermark encoder and detector.">
-  <title>AudioMark</title>
+  <title>AutoMark</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <main class="page">
     <header class="site-header">
-      <h1>AudioMark</h1>
-      <p>Audio and image watermark encoder and detector</p>
+      <h1>AutoMark</h1>
+      <p>Audio, image and video watermark encoder and detector</p>
     </header>
 
     <nav class="tabs" role="tablist" aria-label="Watermark operation">
@@ -23,26 +23,26 @@
 
     <section class="panel source-panel" aria-labelledby="source-heading">
       <h2 id="source-heading">Media file</h2>
-      <p class="intro">Choose one audio or image file. The same selection is used by both tabs.</p>
-      <label for="media-file">Select audio or image</label>
+      <p class="intro">Choose one audio, image or video file. The same selection is used by both tabs.</p>
+      <label for="media-file">Select audio, image or video</label>
       <input id="media-file" type="file"
-        accept="audio/*,image/*,.wav,.mp3,.ogg,.oga,.opus,.flac,.m4a,.aiff,.png,.jpg,.jpeg,.webp,.gif,.bmp,.avif,.tif,.tiff">
+        accept="audio/*,image/*,video/*,.wav,.mp3,.ogg,.oga,.opus,.flac,.m4a,.aiff,.png,.jpg,.jpeg,.webp,.gif,.bmp,.avif,.tif,.tiff,.mp4,.webm,.mov,.mkv,.ogv">
       <p class="file-name" id="media-file-name">No file selected</p>
       <img id="media-preview" class="image-preview" alt="Selected image preview" hidden>
     </section>
 
     <section class="panel tab-panel" id="encode-panel" role="tabpanel" aria-labelledby="encode-tab">
       <h2>Embed a watermark</h2>
-      <p class="intro">Add a keyed signature to the selected media. Audio exports as WAV; images can export as PNG or JPEG.</p>
+      <p class="intro">Add a keyed signature to the selected media. Audio exports as WAV; images can export as PNG or JPEG; videos export as WebM with every frame timestamped and audio watermarked.</p>
 
       <label for="watermark-message">Watermark message</label>
       <input id="watermark-message" type="text" maxlength="32" autocomplete="off"
         spellcheck="false" placeholder="Property Of blablabla">
-      <p class="hint"><span id="message-count">0 / 32 characters</span>. Printable ASCII only. Image messages are limited to 12 characters; audio messages support 32.</p>
+      <p class="hint"><span id="message-count">0 / 32 characters</span>. Printable ASCII only. Image messages are limited to 12 characters; audio messages support 32; video messages support 50 characters (each frame adds its own timestamp).</p>
 
       <label for="watermark-key">Watermark passphrase</label>
       <input id="watermark-key" type="password" autocomplete="off" placeholder="Enter a passphrase">
-      <p class="hint">Detection requires the same passphrase. AudioMark does not store it.</p>
+      <p class="hint">Detection requires the same passphrase. AutoMark does not store it.</p>
 
       <div id="audio-strength-control">
         <div class="range-row">
@@ -75,6 +75,7 @@
 
       <a id="encode-download" class="download" hidden>Download watermarked file</a>
       <audio id="output-audio" controls hidden></audio>
+      <video id="output-video" class="image-preview output-preview" controls hidden></video>
       <img id="output-image" class="image-preview output-preview" alt="Watermarked image preview" hidden>
     </section>
 
@@ -101,11 +102,11 @@
 
     <section class="notes" aria-labelledby="about-heading">
       <h2 id="about-heading">How it works</h2>
-      <p>AudioMark encodes audio messages into keyed packets, then spreads each bit across a pseudo-random, band-limited carrier. The carrier is added at a low level, with its strength adjusted according to local energy in the selected frequency band so the music is more likely to mask it. For images, packet bits are spread through three keyed spatial layers: 1×1 pixel adjustments, weaker 2×2 block adjustments, and the weakest 4×4 block adjustments. The coarser layers add redundant observations for error correction after resizing and compression. Detection can search large screenshot regions for the embedded image. Audio and image watermarks use separate methods and have different resilience characteristics.</p>
+      <p>AutoMark encodes audio messages into keyed packets, then spreads each bit across a pseudo-random, band-limited carrier. Video frames use the image carrier with the current timestamp in each frame, and the video audio track is watermarked too. The carrier is added at a low level, with its strength adjusted according to local energy in the selected frequency band so the music is more likely to mask it. For images, packet bits are spread through three keyed spatial layers: 1×1 pixel adjustments, weaker 2×2 block adjustments, and the weakest 4×4 block adjustments. The coarser layers add redundant observations for error correction after resizing and compression. Detection can search large screenshot regions for the embedded image. Audio and image watermarks use separate methods and have different resilience characteristics.</p>
     </section>
 
     <footer>
-      <a href="https://github.com/BR3XALITYalt/AudioMark">AudioMark source code</a>
+      <a href="https://github.com/BR3XALITYalt/AudioMark">AutoMark source code</a>
       <span>Experimental software · Do not treat watermark detection as legal proof of ownership.</span>
     </footer>
   </main>

@@ -87,7 +87,7 @@ const SIERPINSKI_NODES = buildSierpinskiNodes();
 
 async function createCarrierOrder(key) {
   if (!globalThis.crypto?.subtle) {
-    throw new Error("Web Crypto is unavailable. Open AudioMark over HTTPS or localhost.");
+    throw new Error("Web Crypto is unavailable. Open AutoMark over HTTPS or localhost.");
   }
   const material = new TextEncoder().encode(key + "\u0000AudioMark-Sierpinski-Triangle-v3");
   const digest = await crypto.subtle.digest("SHA-256", material);

@@ -1,10 +1,10 @@
-# AudioMark
+# AutoMark
 
-AudioMark is a free, local-first audio and image watermarking workbench. It is a file encoder and detector, not a streaming filter.
+AutoMark is a free, local-first audio, image and video watermarking workbench. It is a file encoder and detector, not a streaming filter.
 
 ## Current prototype
 
-The browser app has separate **Encode** and **Decode** tabs with one shared media picker. It accepts audio and image files supported by the browser.
+The browser app has separate **Encode** and **Decode** tabs with one shared media picker. It accepts audio, image and video files supported by the browser.
 
 ### Audio watermarking
 
@@ -17,6 +17,10 @@ The audio prototype uses **additive, keyed direct-sequence spread-spectrum (DSSS
 5. The same packet is repeated throughout the track. The blind detector correlates against the keyed sequences, combines repeated observations across complete copies, and validates the packet. Each bit is spread across 512 pseudo-random chips. The shorter 2-byte synchronization word keeps packet overhead low while CRC-16 checks the recovered payload.
 
 This is the audio analogue of hiding a tiny visual change in a busy scene: the mark is **added** where the host content can perceptually mask it. It does not replace audio samples with LSB data and does not rely on ultrasonic tones.
+
+### Video watermarking
+
+Video files are processed frame by frame. Every frame is watermarked with `<message>|<HH:MM:SS.mmm>`, where the timestamp is that frame time in seconds for forensic review. The video audio track is also watermarked with the audio carrier. Browser export uses WebM via MediaRecorder (real-time, no FFmpeg). Video messages support up to 50 base characters because each frame adds the timestamp.
 
 ### Image watermarking
 
@@ -47,11 +51,11 @@ Research has demonstrated additive pseudo-random audio watermarks shaped by temp
 - No external JavaScript libraries or CDN dependencies.
 - Audio input decoding uses the browser's native Web Audio `decodeAudioData()` implementation. Supported formats depend on the browser.
 - Image input decoding uses the browser's native image decoder and canvas.
-- Audio output is written directly as 24-bit PCM WAV by AudioMark's own WAV writer.
+- Audio output is written directly as 24-bit PCM WAV by AutoMark's own WAV writer.
 - Image output can be written as PNG or JPEG using the browser canvas encoder.
 - Processing happens locally in the browser. Media files are not uploaded.
 
-The prototype does not encode MP3 or OGG itself. To test audio codec resilience, export the watermarked WAV, convert a copy to OGG/MP3 using a separate encoder, then open that converted copy in AudioMark's detector. Image detection should be tested on the exact exported and redistributed file. Automated tests simulate BitChat Android scaling to 224 × 512, JPEG quality 85, display upscaling, and a 674 × 1,536 chat screenshot.
+The prototype does not encode MP3 or OGG itself. To test audio codec resilience, export the watermarked WAV, convert a copy to OGG/MP3 using a separate encoder, then open that converted copy in AutoMark's detector. Image detection should be tested on the exact exported and redistributed file. Automated tests simulate BitChat Android scaling to 224 × 512, JPEG quality 85, display upscaling, and a 674 × 1,536 chat screenshot.
 
 ## Watermark message and key
 

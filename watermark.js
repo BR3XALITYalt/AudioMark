@@ -42,7 +42,7 @@ function xoshiro128(seedWords, position) {
 
 async function deriveKeyWords(key) {
   if (!globalThis.crypto?.subtle) {
-    throw new Error("Web Crypto is unavailable. Open AudioMark over HTTPS or localhost.");
+    throw new Error("Web Crypto is unavailable. Open AutoMark over HTTPS or localhost.");
   }
 
   const digest = await crypto.subtle.digest(
@@ -268,7 +268,7 @@ export async function embedWatermark({
     throw new Error("The selected audio file contains no usable audio.");
   }
   if (sampleRate < 16000) {
-    throw new Error("AudioMark requires a sample rate of at least 16 kHz.");
+    throw new Error("AutoMark requires a sample rate of at least 16 kHz.");
   }
   if (!key || key.length < 4) {
     throw new Error("Use a passphrase of at least four characters.");
@@ -357,135 +357,234 @@ export async function embedWatermark({
   };
 }
 
+function headerBitSigns() {
+  const signs = [];
+  for (const byte of [SYNC[0], SYNC[1], VERSION]) {
+    for (let bit = 7; bit >= 0; bit--) {
+      signs.push(((byte >> bit) & 1) ? 1 : -1);
+    }
+  }
+  return signs;
+}
+
+function syncScoreAtOffset(channels, sampleRate, seedWords, carrierCache, offset, signs) {
+  let total = 0;
+  let count = 0;
+
+  for (let block = 0; block < signs.length; block++) {
+    const bounds = blockBounds(block, sampleRate);
+    const start = offset + bounds.start;
+    if (start + bounds.length > channels[0].length) break;
+
+    const mono = makeMonoBlock(channels, start, bounds.length);
+    const band = filterBand(mono, sampleRate);
+    let signalEnergy = 0;
+    for (let i = 0; i < band.length; i++) {
+      signalEnergy += band[i] * band[i];
+    }
+    if (signalEnergy <= QUIET_FLOOR * QUIET_FLOOR * bounds.length) continue;
+
+    const reference = getCarrier(
+      carrierCache, seedWords, block, bounds.length, sampleRate, true
+    );
+    let dot = 0;
+    let referenceEnergy = 0;
+    for (let i = 0; i < bounds.length; i++) {
+      dot += band[i] * reference[i];
+      referenceEnergy += reference[i] * reference[i];
+    }
+    const score = dot / Math.sqrt(Math.max(1e-20, signalEnergy * referenceEnergy));
+    total += score * signs[block];
+    count++;
+  }
+
+  return count >= 4 ? total / count : -Infinity;
+}
+
+// Recorded video audio starts with a short codec/mixer delay. Find that
+// offset using the known packet header before decoding payload bits.
+function findAudioOffset(channels, sampleRate, seedWords, carrierCache) {
+  const signs = headerBitSigns();
+  const maxOffset = Math.round(sampleRate * 0.05);
+  let coarseOffset = 0;
+  let coarseBest = -Infinity;
+
+  for (let offset = 0; offset <= maxOffset; offset += 4) {
+    const score = syncScoreAtOffset(
+      channels, sampleRate, seedWords, carrierCache, offset, signs.slice(0, 8)
+    );
+    if (score > coarseBest) {
+      coarseBest = score;
+      coarseOffset = offset;
+    }
+  }
+
+  if (!Number.isFinite(coarseBest)) return null;
+
+  let bestOffset = coarseOffset;
+  let bestScore = -Infinity;
+  const from = Math.max(0, coarseOffset - 4);
+  const to = Math.min(maxOffset, coarseOffset + 4);
+  for (let offset = from; offset <= to; offset++) {
+    const score = syncScoreAtOffset(
+      channels, sampleRate, seedWords, carrierCache, offset, signs.slice(0, 16)
+    );
+    if (score > bestScore) {
+      bestScore = score;
+      bestOffset = offset;
+    }
+  }
+
+  return bestScore > 0.02 ? bestOffset : null;
+}
+
 export async function detectWatermark({
   channels,
   sampleRate,
   key,
+  searchOffset = false,
   onProgress = () => {}
 }) {
   if (!Array.isArray(channels) || channels.length === 0 || !channels[0]?.length) {
     throw new Error("The selected audio file contains no usable audio.");
   }
   if (sampleRate < 16000) {
-    throw new Error("AudioMark requires a sample rate of at least 16 kHz.");
+    throw new Error("AutoMark requires a sample rate of at least 16 kHz.");
   }
   if (!key || key.length < 4) {
     throw new Error("Enter the same passphrase used during encoding.");
   }
 
   const frameCount = channels[0].length;
-  const availableBlocks = Math.floor(frameCount / (sampleRate * BLOCK_SECONDS));
   const seedWords = await deriveKeyWords(key);
   const carrierCache = new Map();
 
-  // Try each supported message length, longest first. The length is stored
-  // in the packet header and determines where each packet copy repeats.
-  for (let messageLength = MAX_MESSAGE_BYTES; messageLength >= 1; messageLength--) {
-    const packetBytes = 6 + messageLength;
-    const packetBits = packetBytes * 8;
-    const repeats = Math.floor(availableBlocks / packetBits);
+  const decodeAtOffset = async (offset) => {
+    const availableBlocks = Math.floor(
+      (frameCount - offset) / (sampleRate * BLOCK_SECONDS)
+    );
 
-    if (repeats < 1) continue;
+    // Try each supported message length, longest first. The length is stored
+    // in the packet header and determines where each packet copy repeats.
+    for (let messageLength = MAX_MESSAGE_BYTES; messageLength >= 1; messageLength--) {
+      const packetBytes = 6 + messageLength;
+      const packetBits = packetBytes * 8;
+      const repeats = Math.floor(availableBlocks / packetBits);
 
-    const totalBlocks = repeats * packetBits;
-    const sums = new Float64Array(packetBits);
-    const counts = new Uint32Array(packetBits);
+      if (repeats < 1) continue;
 
-    for (let block = 0; block < totalBlocks; block++) {
-      const { start, length } = blockBounds(block, sampleRate);
-      const mono = makeMonoBlock(channels, start, length);
-      const band = filterBand(mono, sampleRate);
+      const totalBlocks = repeats * packetBits;
+      const sums = new Float64Array(packetBits);
+      const counts = new Uint32Array(packetBits);
 
-      let signalEnergy = 0;
-      for (let i = 0; i < band.length; i++) {
-        signalEnergy += band[i] * band[i];
-      }
+      for (let block = 0; block < totalBlocks; block++) {
+        const { start, length } = blockBounds(block, sampleRate);
+        const mono = makeMonoBlock(channels, start + offset, length);
+        const band = filterBand(mono, sampleRate);
 
-      const bitPosition = block % packetBits;
-      if (signalEnergy > QUIET_FLOOR * QUIET_FLOOR * length) {
-        const reference = getCarrier(
-          carrierCache, seedWords, bitPosition, length, sampleRate, true
-        );
-
-        let dot = 0;
-        let referenceEnergy = 0;
-
-        for (let i = 0; i < length; i++) {
-          dot += band[i] * reference[i];
-          referenceEnergy += reference[i] * reference[i];
+        let signalEnergy = 0;
+        for (let i = 0; i < band.length; i++) {
+          signalEnergy += band[i] * band[i];
         }
 
-        const score = dot / Math.sqrt(
-          Math.max(1e-20, signalEnergy * referenceEnergy)
-        );
+        const bitPosition = block % packetBits;
+        if (signalEnergy > QUIET_FLOOR * QUIET_FLOOR * length) {
+          const reference = getCarrier(
+            carrierCache, seedWords, bitPosition, length, sampleRate, true
+          );
 
-        sums[bitPosition] += score;
-        counts[bitPosition]++;
+          let dot = 0;
+          let referenceEnergy = 0;
+
+          for (let i = 0; i < length; i++) {
+            dot += band[i] * reference[i];
+            referenceEnergy += reference[i] * reference[i];
+          }
+
+          const score = dot / Math.sqrt(
+            Math.max(1e-20, signalEnergy * referenceEnergy)
+          );
+
+          sums[bitPosition] += score;
+          counts[bitPosition]++;
+        }
+
+        if (block % 32 === 0 || block === totalBlocks - 1) {
+          const localProgress = (block + 1) / totalBlocks;
+          const candidateProgress =
+            (MAX_MESSAGE_BYTES - messageLength + localProgress) / MAX_MESSAGE_BYTES;
+          onProgress(candidateProgress);
+          await new Promise(resolve => setTimeout(resolve, 0));
+        }
       }
 
-      if (block % 32 === 0 || block === totalBlocks - 1) {
-        const localProgress = (block + 1) / totalBlocks;
-        const candidateProgress =
-          (MAX_MESSAGE_BYTES - messageLength + localProgress) / MAX_MESSAGE_BYTES;
-        onProgress(candidateProgress);
-        await new Promise(resolve => setTimeout(resolve, 0));
+      const packet = new Uint8Array(packetBytes);
+      for (let byteIndex = 0; byteIndex < packet.length; byteIndex++) {
+        let value = 0;
+        for (let bit = 0; bit < 8; bit++) {
+          const bitIndex = byteIndex * 8 + bit;
+          const score = counts[bitIndex] ? sums[bitIndex] / counts[bitIndex] : 0;
+          value = (value << 1) | (score > 0 ? 1 : 0);
+        }
+        packet[byteIndex] = value;
       }
-    }
 
-    const packet = new Uint8Array(packetBytes);
-    for (let byteIndex = 0; byteIndex < packet.length; byteIndex++) {
-      let value = 0;
-      for (let bit = 0; bit < 8; bit++) {
-        const bitIndex = byteIndex * 8 + bit;
-        const score = counts[bitIndex] ? sums[bitIndex] / counts[bitIndex] : 0;
-        value = (value << 1) | (score > 0 ? 1 : 0);
+      let syncMatches = true;
+      for (let i = 0; i < SYNC.length; i++) {
+        if (packet[i] !== SYNC[i]) {
+          syncMatches = false;
+          break;
+        }
       }
-      packet[byteIndex] = value;
-    }
-
-    let syncMatches = true;
-    for (let i = 0; i < SYNC.length; i++) {
-      if (packet[i] !== SYNC[i]) {
-        syncMatches = false;
-        break;
+      if (!syncMatches || packet[2] !== VERSION || packet[3] !== messageLength) {
+        continue;
       }
-    }
-    if (!syncMatches || packet[2] !== VERSION || packet[3] !== messageLength) {
-      continue;
-    }
 
-    const body = packet.slice(2, 4 + messageLength);
-    const storedCrc = (packet[4 + messageLength] << 8) |
-      packet[5 + messageLength];
+      const body = packet.slice(2, 4 + messageLength);
+      const storedCrc = (packet[4 + messageLength] << 8) |
+        packet[5 + messageLength];
 
-    if (crc16(body) !== storedCrc) continue;
+      if (crc16(body) !== storedCrc) continue;
 
-    let message = "";
-    let validAscii = true;
+      let message = "";
+      let validAscii = true;
 
-    for (let i = 0; i < messageLength; i++) {
-      const code = packet[4 + i];
-      if (code < 0x20 || code > 0x7e) {
-        validAscii = false;
-        break;
+      for (let i = 0; i < messageLength; i++) {
+        const code = packet[4 + i];
+        if (code < 0x20 || code > 0x7e) {
+          validAscii = false;
+          break;
+        }
+        message += String.fromCharCode(code);
       }
-      message += String.fromCharCode(code);
+
+      if (!validAscii) continue;
+
+      onProgress(1);
+      return {
+        detected: true,
+        message,
+        repeats,
+        blocksUsed: counts.reduce((sum, count) => sum + count, 0)
+      };
     }
 
-    if (!validAscii) continue;
+    return null;
+  };
 
-    onProgress(1);
-    return {
-      detected: true,
-      message,
-      repeats,
-      blocksUsed: counts.reduce((sum, count) => sum + count, 0)
-    };
+  let result = await decodeAtOffset(0);
+  if (!result && searchOffset) {
+    const offset = findAudioOffset(channels, sampleRate, seedWords, carrierCache);
+    if (offset !== null && offset > 0) {
+      result = await decodeAtOffset(offset);
+    }
   }
+
+  if (result) return result;
 
   onProgress(1);
   return {
     detected: false,
-    reason: "No watermark found. Check that you selected the exported .audiomark.wav file and entered the same passphrase used during encoding."
+    reason: "No watermark found. Check that you selected the exported .automark.wav file and entered the same passphrase used during encoding."
   };
 }

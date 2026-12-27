@@ -1,22 +1,25 @@
 import {
   embedImageSyncMarkers,
-  createImageSyncMask,
-  registerImageFromSyncMarkers
+  createImageSyncMask
 } from "./imageRegistration.js";
 import { detectLegacyImageWatermarkV3 } from "./legacyImageWatermarkV3.js";
+import { rsEncode, rsDecode } from "./reedSolomon.js";
 
 const MAX_MESSAGE_BYTES = 12;
+const MAX_VIDEO_MESSAGE_BYTES = 64;
 const MAGIC = [0x41, 0x4d, 0x49, 0x4d];
 const VERSION = 7;
 const LEGACY_VERSIONS = new Set([4, 5, 6]);
-const MAX_PACKET_BITS = (8 + MAX_MESSAGE_BYTES) * 8;
+const RS_BYTES = 14;
+const MAX_PACKET_BITS = (8 + MAX_MESSAGE_BYTES + RS_BYTES) * 8;
+const MAX_VIDEO_PACKET_BITS = (8 + MAX_VIDEO_MESSAGE_BYTES + RS_BYTES) * 8;
 const CANONICAL_MAX_DIMENSION = 512;
 const MIN_IMAGE_DIMENSION = 224;
 
 const LAYERS = [
-  { id: "pixel", size: 1, strength: 1.40, maxRepeats: 192, weight: 2 },
+  { id: "pixel", size: 1, strength: 1.32, maxRepeats: 160, weight: 2 },
   { id: "block2", size: 2, strength: 1.00, maxRepeats: 48, weight: 1 },
-  { id: "block4", size: 4, strength: 0.65, maxRepeats: 24, weight: 1 }
+  { id: "block4", size: 4, strength: 0.60, maxRepeats: 24, weight: 1 }
 ];
 
 const EMBED_ORDER = ["block4", "block2", "pixel"];
@@ -34,12 +37,12 @@ function crc16(bytes) {
   return crc;
 }
 
-function createPacket(message) {
+function createPacket(message, maxMessageBytes = MAX_MESSAGE_BYTES) {
   if (typeof message !== "string" || message.length < 1) {
     throw new Error("Enter a watermark message.");
   }
-  if (message.length > MAX_MESSAGE_BYTES) {
-    throw new Error("Image messages are limited to " + MAX_MESSAGE_BYTES + " printable ASCII characters.");
+  if (message.length > maxMessageBytes) {
+    throw new Error("Image messages are limited to " + maxMessageBytes + " printable ASCII characters.");
   }
 
   const payload = new Uint8Array(message.length);
@@ -59,7 +62,7 @@ function createPacket(message) {
   const checksum = crc16(packet.slice(4, 6 + payload.length));
   packet[6 + payload.length] = checksum >>> 8;
   packet[7 + payload.length] = checksum & 0xff;
-  return packet;
+  return rsEncode(packet, RS_BYTES);
 }
 
 function toBits(packet) {
@@ -105,9 +108,9 @@ function makeRandom(seedBytes) {
   return { next };
 }
 
-async function createLayerPlans(key, gridWidth, gridHeight, reserveSyncMarkers = true) {
+async function createLayerPlans(key, gridWidth, gridHeight, reserveSyncMarkers = true, maxPacketBits = MAX_PACKET_BITS) {
   if (!globalThis.crypto?.subtle) {
-    throw new Error("Web Crypto is unavailable. Open AudioMark over HTTPS or localhost.");
+    throw new Error("Web Crypto is unavailable. Open AutoMark over HTTPS or localhost.");
   }
 
   const plans = {};
@@ -139,7 +142,7 @@ async function createLayerPlans(key, gridWidth, gridHeight, reserveSyncMarkers =
 
     const repeats = Math.min(
       layer.maxRepeats,
-      Math.floor(availablePositions.length / MAX_PACKET_BITS)
+      Math.floor(availablePositions.length / maxPacketBits)
     );
 
     if (repeats < 3) {
@@ -167,7 +170,7 @@ async function createLayerPlans(key, gridWidth, gridHeight, reserveSyncMarkers =
     const allowed = allowedSet
       ? order.filter(position => allowedSet.has(position))
       : order;
-    const carrierCount = MAX_PACKET_BITS * repeats;
+    const carrierCount = maxPacketBits * repeats;
     const positions = new Uint32Array(carrierCount);
     const polarities = new Int8Array(carrierCount);
     for (let i = 0; i < carrierCount; i++) {
@@ -215,28 +218,32 @@ function ditheredAdjustment(delta, x, y, size) {
   return Math.sign(delta) * (whole + fractionalStep);
 }
 
-function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, originY, regionWidth, regionHeight, x, y, size, delta, reservedMask = null, originalPixels = null) {
+function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, originY, regionWidth, regionHeight, x, y, size, delta, reservedMask = null, originalPixels = null, maxDelta = 4, signed = false) {
   const bounds = sourceBounds(
     x, y, size, width, height, gridWidth, gridHeight,
     originX, originY, regionWidth, regionHeight
   );
 
-  // V7 uses one-sided modulation. The logical carrier polarity decides
-  // whether this cell is shifted; block-average host brightness decides
-  // which physical direction has room in the 0-255 range.
-  if (delta <= 0) return;
+  // Images use one-sided modulation: the logical carrier polarity decides
+  // whether a cell is shifted, and block brightness picks the direction.
+  // Video uses signed modulation so compression near mid-gray cannot flip
+  // the measured direction.
+  if (!signed && delta <= 0) return;
 
-  let hostLuma = 0;
-  let hostCount = 0;
-  const hostSource = originalPixels || pixels;
-  for (let sampleY = bounds.y0; sampleY < bounds.y1; sampleY++) {
-    let sampleOffset = (sampleY * width + bounds.x0) * 4;
-    for (let sampleX = bounds.x0; sampleX < bounds.x1; sampleX++, sampleOffset += 4) {
-      hostLuma += luminanceAt(hostSource, sampleOffset);
-      hostCount++;
+  let direction = 1;
+  if (!signed) {
+    let hostLuma = 0;
+    let hostCount = 0;
+    const hostSource = originalPixels || pixels;
+    for (let sampleY = bounds.y0; sampleY < bounds.y1; sampleY++) {
+      let sampleOffset = (sampleY * width + bounds.x0) * 4;
+      for (let sampleX = bounds.x0; sampleX < bounds.x1; sampleX++, sampleOffset += 4) {
+        hostLuma += luminanceAt(hostSource, sampleOffset);
+        hostCount++;
+      }
     }
+    direction = hostCount && hostLuma / hostCount < 127.5 ? 1 : -1;
   }
-  const direction = hostCount && hostLuma / hostCount < 127.5 ? 1 : -1;
 
   for (let py = bounds.y0; py < bounds.y1; py++) {
     let offset = (py * width + bounds.x0) * 4;
@@ -251,14 +258,16 @@ function applyBlock(pixels, width, height, gridWidth, gridHeight, originX, origi
         if (reservedMask[gy * gridWidth + gx]) continue;
       }
 
-      const adjustment = direction * ditheredAdjustment(Math.abs(delta), px, py, size);
+      const adjustment = signed
+        ? ditheredAdjustment(delta, px, py, size)
+        : direction * ditheredAdjustment(Math.abs(delta), px, py, size);
       if (adjustment === 0) continue;
 
       // Bound the total payload plus registration change against the original.
       if (originalPixels && (
-        Math.abs(pixels[offset] + adjustment - originalPixels[offset]) > 4 ||
-        Math.abs(pixels[offset + 1] + adjustment - originalPixels[offset + 1]) > 4 ||
-        Math.abs(pixels[offset + 2] + adjustment - originalPixels[offset + 2]) > 4
+        Math.abs(pixels[offset] + adjustment - originalPixels[offset]) > maxDelta ||
+        Math.abs(pixels[offset + 1] + adjustment - originalPixels[offset + 1]) > maxDelta ||
+        Math.abs(pixels[offset + 2] + adjustment - originalPixels[offset + 2]) > maxDelta
       )) continue;
 
       pixels[offset] = Math.max(0, Math.min(255, pixels[offset] + adjustment));
@@ -341,15 +350,25 @@ function localResidual(integral, gridWidth, gridHeight, x, y, size) {
   if (ringArea <= 0) return { residual: 0, hostDirection: 1 };
   const ringSum = rectangleSum(integral, stride, outerX0, outerY0, outerX1, outerY1) - innerSum;
   const ringMean = ringSum / ringArea;
-  const residual = innerSum / innerArea - ringMean;
+  const innerMean = innerSum / innerArea;
+  const residual = innerMean - ringMean;
 
-  // The carrier cell may have moved across mid-gray after encoding. Estimate
-  // its original brightness from the surrounding ring, which excludes it.
-  const hostDirection = ringMean < 127.5 ? 1 : -1;
-  return { residual, hostDirection };
+  // The encoder chooses the one-sided shift direction from the carrier
+  // cell's own brightness. The ring is only a local trend estimate and can
+  // sit on the other side of mid-gray on gradients, so estimate direction
+  // from the measured cell itself.
+  const hostDirection = innerMean < 127.5 ? 1 : -1;
+  const ringDirection = ringMean < 127.5 ? 1 : -1;
+  const hybridDirection = Math.abs(innerMean - 127.5) < 3
+    ? ringDirection
+    : hostDirection;
+  const flippedDirection = Math.abs(innerMean - 127.5) < 3
+    ? -hostDirection
+    : hostDirection;
+  return { residual, hostDirection, ringDirection, hybridDirection, flippedDirection };
 }
 
-function applyLayer(output, width, height, gridWidth, gridHeight, plan, bits, reservedMask = null, originalPixels = null, originX = 0, originY = 0, regionWidth = width, regionHeight = height) {
+function applyLayer(output, width, height, gridWidth, gridHeight, plan, bits, reservedMask = null, originalPixels = null, originX = 0, originY = 0, regionWidth = width, regionHeight = height, strengthScale = 1, maxDelta = 4, signed = false) {
   const carrierCount = bits.length * plan.repeats;
 
   for (let i = 0; i < carrierCount; i++) {
@@ -357,12 +376,12 @@ function applyLayer(output, width, height, gridWidth, gridHeight, plan, bits, re
     const x = (position % plan.columns) * plan.size;
     const y = Math.floor(position / plan.columns) * plan.size;
     const bit = bits[Math.floor(i / plan.repeats)] ? 1 : -1;
-    const delta = bit * plan.polarities[i] * plan.strength;
+    const delta = bit * plan.polarities[i] * plan.strength * strengthScale;
 
     applyBlock(
       output, width, height, gridWidth, gridHeight,
       originX, originY, regionWidth, regionHeight,
-      x, y, plan.size, delta, reservedMask, originalPixels
+      x, y, plan.size, delta, reservedMask, originalPixels, maxDelta, signed
     );
   }
 }
@@ -374,9 +393,15 @@ function readLayerScores(integral, gridWidth, gridHeight, plan, bitCount, adapti
     const x = (position % plan.columns) * plan.size;
     const y = Math.floor(position / plan.columns) * plan.size;
     const measured = localResidual(integral, gridWidth, gridHeight, x, y, plan.size);
-    const residual = adaptiveHost
-      ? measured.residual * measured.hostDirection
-      : measured.residual;
+    const residual = adaptiveHost === "ring"
+      ? measured.residual * measured.ringDirection
+      : adaptiveHost === "hybrid"
+        ? measured.residual * measured.hybridDirection
+        : adaptiveHost === "flip"
+          ? measured.residual * measured.flippedDirection
+          : adaptiveHost === true
+            ? measured.residual * measured.hostDirection
+            : measured.residual;
     sums[Math.floor(i / plan.repeats)] += residual * plan.polarities[i];
   }
 
@@ -399,65 +424,165 @@ function makeBitReaders(scoreSets) {
 
   return [
     {
+      name: "weighted",
+      read: (index) =>
+        pixel[index] * 1.4 + block2[index] + block4[index] * 0.8 >= 0,
+      soft: (index) => pixel[index] * 1.4 + block2[index] + block4[index] * 0.8
+    },
+    {
+      name: "weighted-soft",
+      read: (index) =>
+        pixel[index] * 1.2 + block2[index] + block4[index] * 0.9 >= 0,
+      soft: (index) => pixel[index] * 1.2 + block2[index] + block4[index] * 0.9
+    },
+    {
       name: "combined",
-      read: (index) => {
-        // Keep soft confidence. A weak pixel-layer error must not overrule
-        // stronger agreeing evidence from the 2x2 and 4x4 redundancy layers.
-        return pixel[index] + block2[index] + block4[index] >= 0;
-      }
+      read: (index) => pixel[index] + block2[index] + block4[index] >= 0,
+      soft: (index) => pixel[index] + block2[index] + block4[index]
     },
     {
       name: "pixel",
-      read: (index) => pixel[index] >= 0
+      read: (index) => pixel[index] >= 0,
+      soft: (index) => pixel[index]
     },
     {
       name: "2x2+4x4",
-      read: (index) => block2[index] + block4[index] >= 0
+      read: (index) => block2[index] + block4[index] >= 0,
+      soft: (index) => block2[index] + block4[index]
     },
     {
       name: "2x2",
-      read: (index) => block2[index] >= 0
+      read: (index) => block2[index] >= 0,
+      soft: (index) => block2[index]
     },
     {
       name: "4x4",
-      read: (index) => block4[index] >= 0
+      read: (index) => block4[index] >= 0,
+      soft: (index) => block4[index]
     }
   ];
 }
 
-function parseHeader(bitReader) {
+function parseHeader(bitReader, maxMessageBytes = MAX_MESSAGE_BYTES) {
   const header = readBytes(bitReader, 6);
   if (!MAGIC.every((value, index) => header[index] === value) ||
       (header[4] !== VERSION && !LEGACY_VERSIONS.has(header[4])) ||
-      header[5] < 1 || header[5] > MAX_MESSAGE_BYTES) {
+      header[5] < 1 || header[5] > maxMessageBytes) {
     return null;
   }
   return { version: header[4], messageLength: header[5] };
 }
 
-function decodeFromScores(scoreSets, acceptedVersions) {
+function verifyPacketBytes(packet, messageLength) {
+  if (packet.length < 8 + messageLength) return null;
+  const body = packet.slice(4, 6 + messageLength);
+  const storedCrc = (packet[6 + messageLength] << 8) | packet[7 + messageLength];
+  if (crc16(body) !== storedCrc) return null;
+  let message = "";
+  for (let i = 0; i < messageLength; i++) {
+    const code = packet[6 + i];
+    if (code < 0x20 || code > 0x7e) return null;
+    message += String.fromCharCode(code);
+  }
+  return message.length === messageLength ? message : null;
+}
+
+function chaseRsDecode(rawPacket, candidate, packetLength, messageLength) {
+  // Soft-decision Chase decoding: try flipping up to four least-confident
+  // bits among the weakest positions, then let Reed-Solomon repair bytes.
+  const reliability = [];
+  for (let bit = 0; bit < packetLength * 8; bit++) {
+    reliability.push({ bit, weight: Math.abs(candidate.soft(bit)) });
+  }
+  reliability.sort((a, b) => a.weight - b.weight);
+  const positions = reliability.slice(0, 22).map(item => item.bit);
+  const bytes = new Uint8Array(rawPacket);
+  let attempts = 0;
+  let found = null;
+  const flip = (bit) => { bytes[bit >> 3] ^= 1 << (7 - (bit & 7)); };
+  const search = (start, left, flips) => {
+    if (found || attempts > 12000) return;
+    attempts++;
+    const corrected = rsDecode(bytes, RS_BYTES);
+    if (corrected) {
+      const message = verifyPacketBytes(corrected.slice(0, 8 + messageLength), messageLength);
+      if (message !== null) { found = message; return; }
+    }
+    if (left === 0) return;
+    for (let k = start; k < positions.length; k++) {
+      const bit = positions[k];
+      flip(bit);
+      flips.push(bit);
+      search(k + 1, left - 1, flips);
+      flips.pop();
+      flip(bit);
+      if (found) return;
+    }
+  };
+  for (let depth = 1; depth <= 4 && !found; depth++) search(0, depth, []);
+  return found;
+}
+
+function decodeHeaderWithChase(candidate, maxMessageBytes) {
+  const direct = parseHeader(candidate.read, maxMessageBytes);
+  if (direct) return { ...direct, bytes: null };
+  const ranked = [];
+  for (let bit = 0; bit < 48; bit++) {
+    ranked.push({ bit, weight: Math.abs(candidate.soft(bit)) });
+  }
+  ranked.sort((a, b) => a.weight - b.weight);
+  const positions = ranked.slice(0, 8).map(item => item.bit);
+  const bits = new Uint8Array(48);
+  for (let bit = 0; bit < 48; bit++) bits[bit] = candidate.read(bit) ? 1 : 0;
+  const bytesOf = () => {
+    const out = new Uint8Array(6);
+    for (let byte = 0; byte < 6; byte++) {
+      let value = 0;
+      for (let b = 0; b < 8; b++) value = (value << 1) | bits[byte * 8 + b];
+      out[byte] = value;
+    }
+    return out;
+  };
+  let found = null;
+  const search = (start, left) => {
+    if (found) return;
+    const headerBytes = bytesOf();
+    const header = parseHeader(bit => {
+      if (bit >= 48) return candidate.read(bit);
+      return ((headerBytes[bit >> 3] >> (7 - (bit & 7))) & 1) === 1;
+    }, maxMessageBytes);
+    if (header) { found = { ...header, bytes: headerBytes }; return; }
+    if (left === 0) return;
+    for (let k = start; k < positions.length; k++) {
+      const bit = positions[k];
+      bits[bit] ^= 1;
+      search(k + 1, left - 1);
+      bits[bit] ^= 1;
+      if (found) return;
+    }
+  };
+  for (let depth = 1; depth <= 2 && !found; depth++) search(0, depth);
+  return found;
+}
+
+function decodeFromScores(scoreSets, acceptedVersions, maxMessageBytes = MAX_MESSAGE_BYTES) {
   for (const candidate of makeBitReaders(scoreSets)) {
-    const header = parseHeader(candidate.read);
+    const header = decodeHeaderWithChase(candidate, maxMessageBytes);
     if (!header || !acceptedVersions.has(header.version)) continue;
 
     const messageLength = header.messageLength;
-    const packetLength = 8 + messageLength;
-    const packet = readBytes(candidate.read, packetLength);
-    const body = packet.slice(4, 6 + messageLength);
-    const storedCrc = (packet[6 + messageLength] << 8) | packet[7 + messageLength];
-    if (crc16(body) !== storedCrc) continue;
-
-    let message = "";
-    let valid = true;
-    for (let i = 0; i < messageLength; i++) {
-      const code = packet[6 + i];
-      if (code < 0x20 || code > 0x7e) {
-        valid = false;
-        break;
-      }
-      message += String.fromCharCode(code);
+    const coreLength = 8 + messageLength;
+    const packetLength = coreLength + RS_BYTES;
+    const rawPacket = readBytes(candidate.read, packetLength);
+    if (header.bytes) rawPacket.set(header.bytes, 0);
+    let message = null;
+    const corrected = rsDecode(rawPacket, RS_BYTES);
+    if (corrected) message = verifyPacketBytes(corrected.slice(0, coreLength), messageLength);
+    if (message === null) message = verifyPacketBytes(rawPacket.slice(0, coreLength), messageLength);
+    if (message === null && header.version === VERSION) {
+      message = chaseRsDecode(rawPacket, candidate, packetLength, messageLength);
     }
-    if (valid) {
+    if (message !== null) {
       return {
         message,
         layersUsed: candidate.name,
@@ -470,7 +595,7 @@ function decodeFromScores(scoreSets, acceptedVersions) {
 }
 
 
-function measureRegion(pixels, width, height, originX, originY, regionWidth, regionHeight, plans, bitCount) {
+function measureRegion(pixels, width, height, originX, originY, regionWidth, regionHeight, plans, bitCount, adaptive = true) {
   const size = getCanonicalSize(regionWidth, regionHeight);
   const luma = buildCanonicalLuma(
     pixels, width, height, size.width, size.height,
@@ -479,26 +604,41 @@ function measureRegion(pixels, width, height, originX, originY, regionWidth, reg
   const integral = buildIntegralImage(luma, size.width, size.height);
   const scores = {};
   const adaptiveScores = {};
+  const hybridScores = {};
+  const flippedScores = {};
+  const ringScores = {};
 
   for (const layer of LAYERS) {
     scores[layer.id] = readLayerScores(
       integral, size.width, size.height, plans[layer.id], bitCount, false
     );
-    adaptiveScores[layer.id] = readLayerScores(
-      integral, size.width, size.height, plans[layer.id], bitCount, true
-    );
+    if (adaptive) {
+      adaptiveScores[layer.id] = readLayerScores(
+        integral, size.width, size.height, plans[layer.id], bitCount, true
+      );
+      hybridScores[layer.id] = readLayerScores(
+        integral, size.width, size.height, plans[layer.id], bitCount, "hybrid"
+      );
+      flippedScores[layer.id] = readLayerScores(
+        integral, size.width, size.height, plans[layer.id], bitCount, "flip"
+      );
+      ringScores[layer.id] = readLayerScores(
+        integral, size.width, size.height, plans[layer.id], bitCount, "ring"
+      );
+    }
   }
 
-  return { scores, adaptiveScores, gridWidth: size.width, gridHeight: size.height };
+  return { scores, adaptiveScores, hybridScores, flippedScores, ringScores, gridWidth: size.width, gridHeight: size.height };
 }
 
-async function getPlansForRegion(key, regionWidth, regionHeight, cache, reserveSyncMarkers = true) {
+async function getPlansForRegion(key, regionWidth, regionHeight, cache, reserveSyncMarkers = true, maxMessageBytes = MAX_MESSAGE_BYTES) {
   const size = getCanonicalSize(regionWidth, regionHeight);
+  const maxPacketBits = (8 + maxMessageBytes + RS_BYTES) * 8;
   const cacheKey = size.width + "x" + size.height +
-    (reserveSyncMarkers ? ":sync" : ":legacy");
+    (reserveSyncMarkers ? ":sync" : ":legacy") + ":m" + maxMessageBytes;
   if (!cache.has(cacheKey)) {
     cache.set(cacheKey, createLayerPlans(
-      key, size.width, size.height, reserveSyncMarkers
+      key, size.width, size.height, reserveSyncMarkers, maxPacketBits
     ));
   }
   return { size, plans: await cache.get(cacheKey) };
@@ -508,18 +648,36 @@ function noWatermark(reason = "No image watermark found. Check the selected imag
   return { detected: false, reason };
 }
 
-async function decodeRegion(pixels, width, height, originX, originY, regionWidth, regionHeight, plans) {
+async function decodeRegion(pixels, width, height, originX, originY, regionWidth, regionHeight, plans, maxMessageBytes = MAX_MESSAGE_BYTES) {
+  const bitCount = (8 + maxMessageBytes + RS_BYTES) * 8;
   const measured = measureRegion(
     pixels, width, height, originX, originY,
-    regionWidth, regionHeight, plans, MAX_PACKET_BITS
+    regionWidth, regionHeight, plans, bitCount, true
   );
 
   // V7 uses host-adaptive one-sided modulation. Earlier versions used
   // signed modulation and must retain their original decoding path.
   const decoded = decodeFromScores(
     measured.adaptiveScores,
-    new Set([VERSION])
-  ) || decodeFromScores(measured.scores, LEGACY_VERSIONS);
+    new Set([VERSION]),
+    maxMessageBytes
+  ) || decodeFromScores(
+    measured.hybridScores,
+    new Set([VERSION]),
+    maxMessageBytes
+  ) || decodeFromScores(
+    measured.flippedScores,
+    new Set([VERSION]),
+    maxMessageBytes
+  ) || decodeFromScores(
+    measured.ringScores,
+    new Set([VERSION]),
+    maxMessageBytes
+  ) || decodeFromScores(
+    measured.scores,
+    new Set([VERSION]),
+    maxMessageBytes
+  ) || decodeFromScores(measured.scores, LEGACY_VERSIONS, maxMessageBytes);
   if (!decoded) return null;
 
   return {
@@ -539,14 +697,16 @@ async function decodeRegion(pixels, width, height, originX, originY, regionWidth
   };
 }
 
-export async function embedImageWatermark({ pixels, width, height, message, key }) {
+export async function embedImageWatermark({ pixels, width, height, message, key, maxMessageBytes = MAX_MESSAGE_BYTES, strengthScale = 1, maxDelta = 4, signed = false }) {
   validateImage(pixels, width, height);
   if (!key || key.length < 4) throw new Error("Use a passphrase of at least four characters.");
 
-  const packet = createPacket(message);
+  const packet = createPacket(message, maxMessageBytes);
   const bits = toBits(packet);
   const grid = getCanonicalSize(width, height);
-  const plans = await createLayerPlans(key, grid.width, grid.height);
+  const plans = await createLayerPlans(
+    key, grid.width, grid.height, true, (8 + maxMessageBytes + RS_BYTES) * 8
+  );
   const output = new Uint8ClampedArray(pixels);
 
   // Embed synchronization first, then reserve those coordinates so payload
@@ -565,7 +725,8 @@ export async function embedImageWatermark({ pixels, width, height, message, key 
   for (const layerId of EMBED_ORDER) {
     applyLayer(
       output, width, height, grid.width, grid.height,
-      plans[layerId], bits, reservedMask, pixels
+      plans[layerId], bits, reservedMask, pixels,
+      0, 0, width, height, strengthScale, maxDelta, signed
     );
   }
 
@@ -591,49 +752,199 @@ export async function embedImageWatermark({ pixels, width, height, message, key 
   };
 }
 
-export async function debugImageWatermarkDecode({ pixels, width, height, key }) {
-  validateImage(pixels, width, height);
-  const cache = new Map();
-  const planSet = await getPlansForRegion(key, width, height, cache, true);
-  const measured = measureRegion(
-    pixels, width, height, 0, 0, width, height,
-    planSet.plans, MAX_PACKET_BITS
-  );
-
-  const inspect = (scores, acceptedVersions) => makeBitReaders(scores).map(candidate => {
-    const headerBytes = readBytes(candidate.read, 6);
-    const header = parseHeader(candidate.read);
-    return {
-      reader: candidate.name,
-      headerBytes: Array.from(headerBytes),
-      parsedHeader: header,
-      accepted: Boolean(header && acceptedVersions.has(header.version))
-    };
-  });
-
-  const layerStats = {};
-  for (const mode of ["scores", "adaptiveScores"]) {
-    layerStats[mode] = {};
-    for (const layer of LAYERS) {
-      const values = measured[mode][layer.id];
-      layerStats[mode][layer.id] = {
-        min: Math.min(...values),
-        max: Math.max(...values),
-        mean: values.reduce((sum, value) => sum + value, 0) / values.length,
-        positive: values.filter(value => value >= 0).length,
-        first24: Array.from(values.slice(0, 24))
-      };
+function findScreenshotCrop(pixels, width, height) {
+  const luma = new Float32Array(width * height);
+  for (let i = 0; i < luma.length; i++) {
+    const offset = i * 4;
+    luma[i] = 0.299 * pixels[offset] + 0.587 * pixels[offset + 1] + 0.114 * pixels[offset + 2];
+  }
+  const rowCount = new Int32Array(height);
+  const columnCount = new Int32Array(width);
+  for (let y = 0; y < height - 1; y++) {
+    const row = y * width;
+    for (let x = 0; x < width - 1; x++) {
+      const value = luma[row + x];
+      const gradient = Math.abs(value - luma[row + x + 1]) +
+        Math.abs(value - luma[row + width + x]);
+      if (gradient > 0.8) {
+        rowCount[y]++;
+        columnCount[x]++;
+      }
     }
   }
-
-  return {
-    grid: { width: measured.gridWidth, height: measured.gridHeight },
-    adaptiveReaders: inspect(measured.adaptiveScores, new Set([VERSION])),
-    legacyReaders: inspect(measured.scores, LEGACY_VERSIONS),
-    layerStats,
-    adaptiveDecode: decodeFromScores(measured.adaptiveScores, new Set([VERSION])),
-    legacyDecode: decodeFromScores(measured.scores, LEGACY_VERSIONS)
+  const longestRun = (values, limit) => {
+    let bestStart = 0;
+    let bestEnd = -1;
+    let start = -1;
+    for (let i = 0; i < values.length; i++) {
+      if (values[i] > limit) {
+        if (start < 0) start = i;
+      } else {
+        if (start >= 0 && i - start > bestEnd - bestStart + 1) {
+          bestStart = start;
+          bestEnd = i - 1;
+        }
+        start = -1;
+      }
+    }
+    if (start >= 0 && values.length - start > bestEnd - bestStart + 1) {
+      bestStart = start;
+      bestEnd = values.length - 1;
+    }
+    return [bestStart, bestEnd];
   };
+  const [rowStart, rowEnd] = longestRun(rowCount, width * 0.15);
+  const [columnStart, columnEnd] = longestRun(columnCount, Math.max(10, (rowEnd - rowStart + 1) * 0.15));
+  const x = Math.min(width - 1, columnStart + 1);
+  const y = Math.min(height - 1, rowStart + 1);
+  const cropWidth = columnEnd - x + 1;
+  const cropHeight = rowEnd - y + 1;
+  if (cropWidth < width * 0.15 || cropHeight < height * 0.15 ||
+      cropWidth > width - 4 || cropHeight > height - 4) return null;
+  if (cropWidth < 64 || cropHeight < 64) return null;
+  const aspect = cropWidth / cropHeight;
+  if (aspect < 0.2 || aspect > 5) return null;
+  return { x, y, width: cropWidth, height: cropHeight };
+}
+
+function resampleScreenshotCrop(pixels, width, height, crop, mode, offsetX, offsetY) {
+  const luma = new Float32Array(crop.width * crop.height);
+  for (let y = 0; y < crop.height; y++) {
+    const sourceRow = (crop.y + y) * width + crop.x;
+    for (let x = 0; x < crop.width; x++) {
+      const offset = (sourceRow + x) * 4;
+      luma[y * crop.width + x] = 0.299 * pixels[offset] +
+        0.587 * pixels[offset + 1] + 0.114 * pixels[offset + 2];
+    }
+  }
+  const target = canonicalSizeForScreenshot(crop.width, crop.height);
+  const output = new Uint8ClampedArray(target.width * target.height * 4);
+  for (let y = 0; y < target.height; y++) {
+    for (let x = 0; x < target.width; x++) {
+      let value;
+      if (mode === "average") {
+        const x0 = Math.floor(x * crop.width / target.width);
+        const x1 = Math.max(x0 + 1, Math.floor((x + 1) * crop.width / target.width));
+        const y0 = Math.floor(y * crop.height / target.height);
+        const y1 = Math.max(y0 + 1, Math.floor((y + 1) * crop.height / target.height));
+        let sum = 0;
+        let count = 0;
+        for (let yy = y0; yy < Math.min(crop.height, y1); yy++) {
+          const row = yy * crop.width;
+          for (let xx = x0; xx < Math.min(crop.width, x1); xx++) {
+            sum += luma[row + xx];
+            count++;
+          }
+        }
+        value = count ? sum / count : 0;
+      } else if (mode === "nearest") {
+        const sx = Math.min(crop.width - 1, Math.floor((x + 0.5) * crop.width / target.width));
+        const sy = Math.min(crop.height - 1, Math.floor((y + 0.5) * crop.height / target.height));
+        value = luma[sy * crop.width + sx];
+      } else {
+        const fx = Math.min(crop.width - 1, Math.max(0, (x + offsetX) * crop.width / target.width - 0.5));
+        const fy = Math.min(crop.height - 1, Math.max(0, (y + offsetY) * crop.height / target.height - 0.5));
+        const x0 = Math.floor(fx);
+        const y0 = Math.floor(fy);
+        const x1 = Math.min(crop.width - 1, x0 + 1);
+        const y1 = Math.min(crop.height - 1, y0 + 1);
+        const ax = fx - x0;
+        const ay = fy - y0;
+        const top = luma[y0 * crop.width + x0] * (1 - ax) + luma[y0 * crop.width + x1] * ax;
+        const bottom = luma[y1 * crop.width + x0] * (1 - ax) + luma[y1 * crop.width + x1] * ax;
+        value = top * (1 - ay) + bottom * ay;
+      }
+      const clamped = Math.max(0, Math.min(255, Math.round(value)));
+      const out = (y * target.width + x) * 4;
+      output[out] = clamped;
+      output[out + 1] = clamped;
+      output[out + 2] = clamped;
+      output[out + 3] = 255;
+    }
+  }
+  return { pixels: output, width: target.width, height: target.height };
+}
+
+function canonicalSizeForScreenshot(width, height) {
+  const scale = Math.min(1, 512 / Math.max(width, height));
+  return {
+    width: Math.max(1, Math.floor(width * scale)),
+    height: Math.max(1, Math.floor(height * scale))
+  };
+}
+
+function transformDihedral(pixels, width, height, op) {
+  if (op === 0) return { pixels, width, height };
+  const swap = op === 1 || op === 3 || op === 5 || op === 7;
+  const outWidth = swap ? height : width;
+  const outHeight = swap ? width : height;
+  const output = new Uint8ClampedArray(outWidth * outHeight * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let dx, dy;
+      if (op === 1) { dx = height - 1 - y; dy = x; }
+      else if (op === 2) { dx = width - 1 - x; dy = height - 1 - y; }
+      else if (op === 3) { dx = y; dy = width - 1 - x; }
+      else if (op === 4) { dx = width - 1 - x; dy = y; }
+      else if (op === 5) { dx = height - 1 - y; dy = width - 1 - x; }
+      else if (op === 6) { dx = x; dy = height - 1 - y; }
+      else { dx = y; dy = x; }
+      const source = (y * width + x) * 4;
+      const target = (dy * outWidth + dx) * 4;
+      output[target] = pixels[source];
+      output[target + 1] = pixels[source + 1];
+      output[target + 2] = pixels[source + 2];
+      output[target + 3] = pixels[source + 3];
+    }
+  }
+  return { pixels: output, width: outWidth, height: outHeight };
+}
+
+async function decodeScreenshotCrop(pixels, width, height, key, cache) {
+  const crop = findScreenshotCrop(pixels, width, height);
+  if (!crop) return null;
+  const attempts = [
+    { mode: "nearest", offsetX: 0, offsetY: 0 },
+    { mode: "average", offsetX: 0, offsetY: 0 },
+    ...[[0, 0], [0.25, 0], [0.5, 0], [0.75, 0], [0, 0.25], [0.25, 0.25], [0.5, 0.25], [0.75, 0.25], [0, 0.5], [0.25, 0.5], [0.5, 0.5], [0.75, 0.5], [0, 0.75], [0.25, 0.75], [0.5, 0.75], [0.75, 0.75]].map(
+      ([offsetX, offsetY]) => ({ mode: "bilinear", offsetX, offsetY })
+    )
+  ];
+  for (const attempt of attempts) {
+    const resampled = resampleScreenshotCrop(
+      pixels, width, height, crop, attempt.mode, attempt.offsetX, attempt.offsetY
+    );
+    const plans = await getPlansForRegion(
+      key, resampled.width, resampled.height, cache, true
+    );
+    let decoded = await decodeRegion(
+      resampled.pixels, resampled.width, resampled.height,
+      0, 0, resampled.width, resampled.height, plans.plans
+    );
+    if (!decoded) {
+      const longPlans = await getPlansForRegion(
+        key, resampled.width, resampled.height, cache, true, MAX_VIDEO_MESSAGE_BYTES
+      );
+      decoded = await decodeRegion(
+        resampled.pixels, resampled.width, resampled.height,
+        0, 0, resampled.width, resampled.height,
+        longPlans.plans, MAX_VIDEO_MESSAGE_BYTES
+      );
+    }
+    if (decoded) {
+      decoded.screenshotCrop = { ...crop };
+      decoded.registration = {
+        rotationDegrees: 0,
+        scale: crop.width / (resampled.width * (width / 674)),
+        mirrored: false,
+        markersUsed: 0,
+        residual: 0,
+        position: { x: crop.x, y: crop.y }
+      };
+      return decoded;
+    }
+  }
+  return null;
 }
 
 export async function detectImageWatermark({ pixels, width, height, key, searchScreenshot = false }) {
@@ -649,6 +960,17 @@ export async function detectImageWatermark({ pixels, width, height, key, searchS
     directPlanSet.plans
   );
   if (direct) return direct;
+
+  // Video frames use a longer printable message that carries the original
+  // message plus the frame timestamp. Try that carrier layout next.
+  const longPlanSet = await getPlansForRegion(
+    key, width, height, cache, true, MAX_VIDEO_MESSAGE_BYTES
+  );
+  const longDirect = await decodeRegion(
+    pixels, width, height, 0, 0, width, height,
+    longPlanSet.plans, MAX_VIDEO_MESSAGE_BYTES
+  );
+  if (longDirect) return longDirect;
 
   // Older v4/v5 files did not reserve synchronization marker coordinates
   // and therefore require the original all-pixel carrier plan.
@@ -675,34 +997,42 @@ export async function detectImageWatermark({ pixels, width, height, key, searchS
   }
 
   if (searchScreenshot) {
-    const registered = await registerImageFromSyncMarkers({
-      pixels, width, height, key
-    });
+    const cropped = await decodeScreenshotCrop(pixels, width, height, key, cache);
+    if (cropped) return cropped;
 
-    if (registered) {
-      const registeredPlanSet = await getPlansForRegion(
-        key, registered.width, registered.height, cache, true
+    for (let op = 1; op <= 7; op++) {
+      const oriented = transformDihedral(pixels, width, height, op);
+      const orientedPlans = await getPlansForRegion(
+        key, oriented.width, oriented.height, cache, true
       );
-      const decoded = await decodeRegion(
-        registered.pixels,
-        registered.width,
-        registered.height,
-        0, 0, registered.width, registered.height,
-        registeredPlanSet.plans
+      let orientedDecoded = await decodeRegion(
+        oriented.pixels, oriented.width, oriented.height,
+        0, 0, oriented.width, oriented.height, orientedPlans.plans
       );
-
-      if (decoded) {
-        decoded.registration = {
-          rotationDegrees: registered.rotationDegrees,
-          scale: registered.scale,
-          mirrored: registered.mirrored,
-          markersUsed: registered.markersUsed,
-          residual: registered.residual,
-          position: registered.position
+      if (!orientedDecoded) {
+        const orientedLong = await getPlansForRegion(
+          key, oriented.width, oriented.height, cache, true, MAX_VIDEO_MESSAGE_BYTES
+        );
+        orientedDecoded = await decodeRegion(
+          oriented.pixels, oriented.width, oriented.height,
+          0, 0, oriented.width, oriented.height,
+          orientedLong.plans, MAX_VIDEO_MESSAGE_BYTES
+        );
+      }
+      if (orientedDecoded) {
+        orientedDecoded.registration = {
+          rotationDegrees: op === 1 ? -90 : op === 2 ? 180 : op === 3 ? 90 : 0,
+          scale: 1,
+          mirrored: op >= 4,
+          markersUsed: 0,
+          residual: 0,
+          position: { x: 0, y: 0 }
         };
-        return decoded;
+        orientedDecoded.screenshotCrop = { x: 0, y: 0, width, height };
+        return orientedDecoded;
       }
     }
+
   }
 
   return noWatermark(searchScreenshot

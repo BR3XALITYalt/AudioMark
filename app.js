@@ -1,6 +1,7 @@
 import { embedWatermark, detectWatermark } from "./watermark.js";
 import { embedImageWatermark, detectImageWatermark } from "./imageWatermark.js";
 import { encodePcm24Wav } from "./wav.js";
+import { embedVideoFrame, detectVideoFrame } from "./videoWatermark.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -19,6 +20,7 @@ const encodeDownload = $("encode-download");
 const outputAudio = $("output-audio");
 const outputImage = $("output-image");
 const imageExportControls = $("image-export-controls");
+const outputVideo = $("output-video");
 const imageFormat = $("image-format");
 const jpegQualityControl = $("jpeg-quality-control");
 const jpegQuality = $("jpeg-quality");
@@ -55,7 +57,11 @@ function mediaKind(file) {
       /\.(wav|mp3|ogg|oga|opus|flac|m4a|aiff|aif)$/.test(name)) {
     return "audio";
   }
-  throw new Error("Choose a supported audio or image file.");
+  if (file.type.startsWith("video/") ||
+      /\.(mp4|webm|mov|mkv|ogv|m4v|3gp)$/.test(name)) {
+    return "video";
+  }
+  throw new Error("Choose a supported audio, image or video file.");
 }
 
 async function decodeAudioFile(file) {
@@ -208,10 +214,16 @@ function updateMessageEstimate() {
   } catch {
     isImage = false;
   }
-  const limit = isImage ? 12 : 32;
-  const suffix = isImage ? " · multi-scale image limit" : "";
+  let isVideo = false;
+  try {
+    isVideo = Boolean(selected) && mediaKind(selected) === "video";
+  } catch {
+    isVideo = false;
+  }
+  const limit = isImage ? 12 : (isVideo ? 50 : 32);
+  const suffix = isImage ? " · multi-scale image limit" : (isVideo ? " · video limit (+ per-frame timestamp)" : "");
   $( "message-count" ).textContent = length + " / " + limit + " characters" + suffix;
-  if (isImage && length > limit) {
+  if ((isImage || isVideo) && length > limit) {
     $("message-count").textContent += " · too long";
   }
 }
@@ -236,6 +248,8 @@ mediaFile.addEventListener("change", () => {
   }
 
   outputAudio.hidden = true;
+  outputVideo.hidden = true;
+  outputVideo.removeAttribute("src");
   outputImage.hidden = true;
   encodeDownload.hidden = true;
 
@@ -274,10 +288,225 @@ mediaFile.addEventListener("change", () => {
   updateMessageEstimate();
 });
 
+
+function waitForEvent(target, eventName) {
+  return new Promise((resolve, reject) => {
+    const onEvent = () => { cleanup(); resolve(); };
+    const onError = () => { cleanup(); reject(new Error("The browser could not load this video.")); };
+    const cleanup = () => {
+      target.removeEventListener(eventName, onEvent);
+      target.removeEventListener("error", onError);
+    };
+    target.addEventListener(eventName, onEvent, { once: true });
+    target.addEventListener("error", onError, { once: true });
+  });
+}
+
+async function openVideoFile(file) {
+  if (typeof MediaRecorder !== "function" || !HTMLCanvasElement.prototype.captureStream) {
+    throw new Error("This browser does not support local video recording.");
+  }
+  if (file.size > MAX_FILE_BYTES) {
+    throw new Error("This prototype limits input files to 250 MB to avoid exhausting browser memory.");
+  }
+  const url = URL.createObjectURL(file);
+  const video = document.createElement("video");
+  video.preload = "auto";
+  video.playsInline = true;
+  video.src = url;
+  await waitForEvent(video, "loadedmetadata");
+  if (!video.videoWidth || !video.videoHeight) throw new Error("The browser could not read this video.");
+  if (!Number.isFinite(video.duration) || video.duration <= 0) throw new Error("The video has no readable duration.");
+  return { video, url };
+}
+
+function pickVideoMimeType() {
+  const choices = [
+    "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus",
+    "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"
+  ];
+  return choices.find(type => MediaRecorder.isTypeSupported(type)) || "";
+}
+
+async function seekVideo(video, time) {
+  if (Math.abs(video.currentTime - time) < 0.0005 && video.readyState >= 2) return;
+  video.currentTime = Math.min(time, Math.max(0, video.duration - 0.001));
+  await waitForEvent(video, "seeked");
+}
+
+const MAX_VIDEO_FRAMES = 600;
+
+async function encodeVideoFile(file, { message, key, onProgress, onStatus }) {
+  const { video, url } = await openVideoFile(file);
+  const width = video.videoWidth;
+  const height = video.videoHeight;
+  if (width < 224 || height < 224) {
+    URL.revokeObjectURL(url);
+    throw new Error("Video frames must be at least 224 x 224 pixels for the image watermark.");
+  }
+  const fps = 30;
+  const frameCount = Math.min(MAX_VIDEO_FRAMES, Math.max(1, Math.round(video.duration * fps)));
+  if (video.duration * fps > MAX_VIDEO_FRAMES) {
+    URL.revokeObjectURL(url);
+    throw new Error("Video prototype supports clips up to about 20 seconds at 30 fps.");
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width; canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const frames = [];
+
+  onStatus("Pass 1 of 2: watermarking every video frame with its timestamp…");
+  for (let i = 0; i < frameCount; i++) {
+    const timestamp = i / fps;
+    await seekVideo(video, timestamp);
+    ctx.drawImage(video, 0, 0, width, height);
+    const imageData = ctx.getImageData(0, 0, width, height);
+    const result = await embedVideoFrame({
+      pixels: imageData.data, width, height, message, timestamp, key
+    });
+    frames.push(new Uint8ClampedArray(result.pixels));
+    onProgress((i + 1) / frameCount * 0.65);
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+
+  // Watermark the audio track when the browser can decode it.
+  onStatus("Watermarking the video audio track…");
+  let watermarkedAudio = null;
+  try {
+    const audio = await decodeAudioFile(file);
+    const { embedWatermark } = await import("./watermark.js");
+    watermarkedAudio = await embedWatermark({
+      channels: audio.channels,
+      sampleRate: audio.sampleRate,
+      message: message.slice(0, 32),
+      key
+    });
+  } catch {
+    watermarkedAudio = null;
+  }
+  onProgress(0.7);
+
+  onStatus("Pass 2 of 2: recording webm with every frame and audio…");
+  const streamCanvas = document.createElement("canvas");
+  streamCanvas.width = width; streamCanvas.height = height;
+  const streamCtx = streamCanvas.getContext("2d");
+  const videoTrack = streamCanvas.captureStream(0).getVideoTracks()[0];
+  const stream = new MediaStream([videoTrack]);
+  let audioContext = null;
+  let audioSource = null;
+
+  if (watermarkedAudio) {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (AudioContextClass) {
+      audioContext = new AudioContextClass({ sampleRate: watermarkedAudio.sampleRate });
+      const buffer = audioContext.createBuffer(
+        watermarkedAudio.channels.length,
+        watermarkedAudio.channels[0].length,
+        watermarkedAudio.sampleRate
+      );
+      watermarkedAudio.channels.forEach((channel, index) => buffer.copyToChannel(channel, index));
+      const source = audioContext.createBufferSource();
+      source.buffer = buffer;
+      const destination = audioContext.createMediaStreamDestination();
+      source.connect(destination);
+      stream.addTrack(destination.stream.getAudioTracks()[0]);
+      audioSource = source;
+    }
+  }
+
+  const mimeType = pickVideoMimeType();
+  const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+  const chunks = [];
+  recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+  const stopped = new Promise(resolve => { recorder.onstop = resolve; });
+  recorder.start();
+  if (audioSource) audioSource.start();
+
+  const frameMs = 1000 / fps;
+  const playbackStart = performance.now();
+  for (let i = 0; i < frames.length; i++) {
+    const target = playbackStart + i * frameMs;
+    const delay = target - performance.now();
+    if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+    const imageData = new ImageData(frames[i], width, height);
+    streamCtx.putImageData(imageData, 0, 0);
+    videoTrack.requestFrame();
+    onProgress(0.7 + 0.29 * ((i + 1) / frames.length));
+  }
+  await new Promise(resolve => setTimeout(resolve, frameMs));
+  recorder.stop();
+  await stopped;
+  if (audioContext) await audioContext.close();
+  video.pause();
+  URL.revokeObjectURL(url);
+
+  const blob = new Blob(chunks, { type: mimeType || "video/webm" });
+  onProgress(1);
+  return { blob, frameCount: frames.length, extension: "webm", audioEmbedded: Boolean(watermarkedAudio) };
+}
+
+async function detectVideoFile(file, { key, onProgress, onStatus, recoveryEnabled }) {
+  const { video, url } = await openVideoFile(file);
+  try {
+    const width = video.videoWidth;
+    const height = video.videoHeight;
+    if (width < 224 || height < 224) {
+      throw new Error("Video frames must be at least 224 x 224 pixels to read the image watermark.");
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const fps = 30;
+    const total = Math.max(1, Math.round(video.duration * fps));
+    const step = Math.max(1, Math.ceil(total / 60));
+    const matches = [];
+
+    onStatus("Searching video frames for keyed timestamps…");
+    for (let frameIndex = 0; frameIndex < total; frameIndex += step) {
+      await seekVideo(video, frameIndex / fps);
+      ctx.drawImage(video, 0, 0, width, height);
+      const imageData = ctx.getImageData(0, 0, width, height);
+      const result = await detectVideoFrame({
+        pixels: imageData.data, width, height, key, searchScreenshot: recoveryEnabled
+      });
+      if (result.detected) {
+        matches.push({
+          frameIndex,
+          message: result.message,
+          timestampText: result.timestampText,
+          payload: result.payload
+        });
+      }
+      onProgress(0.2 + 0.6 * ((frameIndex + step) / total));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+
+    let audioResult = null;
+    try {
+      const audio = await decodeAudioFile(file);
+      const { detectWatermark } = await import("./watermark.js");
+      audioResult = await detectWatermark({
+        channels: audio.channels,
+        sampleRate: audio.sampleRate,
+        key,
+        searchOffset: true
+      });
+    } catch {
+      audioResult = null;
+    }
+    onProgress(1);
+    return { matches, audioResult };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 encodeButton.addEventListener("click", async () => {
   encodeButton.disabled = true;
   encodeDownload.hidden = true;
   outputAudio.hidden = true;
+  outputVideo.hidden = true;
   outputImage.hidden = true;
   setProgress(encodeProgress, 0);
 
@@ -287,7 +516,29 @@ encodeButton.addEventListener("click", async () => {
     const key = keyInput.value;
     const message = messageInput.value;
 
-    if (kind === "audio") {
+    if (kind === "video") {
+      if (message.length > 50) throw new Error("Video messages are limited to 50 printable ASCII characters (each frame adds a timestamp).");
+      const result = await encodeVideoFile(file, {
+        message,
+        key,
+        onProgress: (value) => setProgress(encodeProgress, value),
+        onStatus: (text) => setStatus(encodeStatus, text)
+      });
+      if (currentOutputUrl) URL.revokeObjectURL(currentOutputUrl);
+      currentOutputUrl = URL.createObjectURL(result.blob);
+      encodeDownload.href = currentOutputUrl;
+      encodeDownload.download = baseName(file.name) + ".automark.webm";
+      encodeDownload.textContent = "Download watermarked WebM";
+      encodeDownload.hidden = false;
+      outputVideo.src = currentOutputUrl;
+      outputVideo.hidden = false;
+      setStatus(
+        encodeStatus,
+        "Finished. Watermarked " + result.frameCount + " frames with forensic timestamps" +
+        (result.audioEmbedded ? " and watermarked the audio track." : ". Audio track was not decodable by this browser."),
+        "success"
+      );
+    } else if (kind === "audio") {
       setStatus(encodeStatus, "Decoding audio with the browser's native audio decoder…");
       const audio = await decodeAudioFile(file);
 
@@ -311,7 +562,7 @@ encodeButton.addEventListener("click", async () => {
       currentOutputUrl = URL.createObjectURL(blob);
 
       encodeDownload.href = currentOutputUrl;
-      encodeDownload.download = baseName(file.name) + ".audiomark.wav";
+      encodeDownload.download = baseName(file.name) + ".automark.wav";
       encodeDownload.textContent = "Download watermarked WAV";
       encodeDownload.hidden = false;
 
@@ -345,7 +596,7 @@ encodeButton.addEventListener("click", async () => {
       currentOutputUrl = URL.createObjectURL(blob);
 
       encodeDownload.href = currentOutputUrl;
-      encodeDownload.download = baseName(file.name) + ".audiomark." + extension;
+      encodeDownload.download = baseName(file.name) + ".automark." + extension;
       encodeDownload.textContent = "Download watermarked " + extension.toUpperCase();
       encodeDownload.hidden = false;
 
@@ -377,11 +628,36 @@ detectButton.addEventListener("click", async () => {
     const key = detectKey.value;
 
     let result;
-    if (kind === "audio") {
+    if (kind === "video") {
+      const recoveryEnabled = $("image-recovery").checked;
+      const videoResult = await detectVideoFile(file, {
+        key,
+        recoveryEnabled,
+        onProgress: (value) => setProgress(detectProgress, value),
+        onStatus: (text) => setStatus(detectStatus, text)
+      });
+      const audioFound = videoResult.audioResult && videoResult.audioResult.detected;
+      if (videoResult.matches.length || audioFound) {
+        const first = videoResult.matches[0];
+        setStatus(
+          detectStatus,
+          "Video watermark detected" +
+          (first ? ": " + first.message + " · " + videoResult.matches.length +
+            " frame matches · forensic timestamps: " + videoResult.matches.slice(0, 5).map(m => m.timestampText).join(", ") : "") +
+          (audioFound ? " · audio watermark detected: " + videoResult.audioResult.message : "") + ".",
+          "success"
+        );
+      } else {
+        setStatus(detectStatus, "No video or audio watermark found in the scanned frames. Check the passphrase and the exported file.", "error");
+      }
+      setProgress(detectProgress, 1);
+      detectButton.disabled = false;
+      return;
+    } else if (kind === "audio") {
       setStatus(detectStatus, "Decoding audio with the browser's native audio decoder…");
       const audio = await decodeAudioFile(file);
 
-      setStatus(detectStatus, "Searching for a keyed AudioMark signature…");
+      setStatus(detectStatus, "Searching for a keyed AutoMark signature…");
       result = await detectWatermark({
         ...audio,
         key,
